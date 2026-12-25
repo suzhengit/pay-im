@@ -1,0 +1,27 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Java / Maven / Gradle
+*.class
+*.jar
+*.war
+*.log
+.mvn/wrapper/maven-wrapper.jar
+build/
+!**/src/**/build/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.fleet/
+*.swp
+.DS_Store
+
+# 环境变量与密钥
+.env
+.env.*
+!.env.example
+*.pem
+*.key

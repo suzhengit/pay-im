@@ -1,0 +1,83 @@
+# PayIM 本地开发基础设施。事件总线选用 NATS JetStream(见 docs/architecture.md §3.2)。
+name: payim
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-payim}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payim_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-payim}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # 首次初始化(数据目录为空)时执行账本 DDL
+      - ../docs/ledger-schema.sql:/docker-entrypoint-initdb.d/01-ledger-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "${NATS_PORT:-4222}:4222"
+      - "${NATS_MONITOR_PORT:-8222}:8222"
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ---- 应用服务占位(对应工程就绪后取消注释)----
+  # im-server:
+  #   build: ../im-server
+  #   depends_on:
+  #     postgres: { condition: service_healthy }
+  #     redis: { condition: service_healthy }
+  #     nats: { condition: service_healthy }
+  #   environment:
+  #     DATABASE_URL: postgres://${POSTGRES_USER:-payim}:${POSTGRES_PASSWORD:-payim_dev_password}@postgres:5432/${POSTGRES_DB:-payim}
+  #     REDIS_URL: redis://redis:6379
+  #     NATS_URL: nats://nats:4222
+  #   ports:
+  #     - "8080:8080"
+  #
+  # pay-service:
+  #   build: ../pay-service
+  #   depends_on:
+  #     postgres: { condition: service_healthy }
+  #     redis: { condition: service_healthy }
+  #     nats: { condition: service_healthy }
+  #   environment:
+  #     SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-payim}
+  #     SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-payim}
+  #     SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-payim_dev_password}
+  #     SPRING_DATA_REDIS_HOST: redis
+  #     NATS_URL: nats://nats:4222
+  #   ports:
+  #     - "8081:8081"
+
+volumes:
+  postgres-data:
+  redis-data:
+  nats-data:
