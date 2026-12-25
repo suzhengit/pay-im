@@ -66,7 +66,7 @@ class RedPacketReconcileTest {
     long a = funded(100_000);
     long b = newUser();
     long c = newUser();
-    long conv = membership.group(a, b, c);
+    String conv = membership.group(a, b, c);
     long p1 =
         packets
             .create(
@@ -174,7 +174,7 @@ class RedPacketReconcileTest {
   @Test
   void expiredPacketWhoseRefundNeverHappenedLeavesResidualEscrow() {
     long a = funded(10_000);
-    long conv = membership.group(a);
+    String conv = membership.group(a);
     long p =
         packets
             .create(

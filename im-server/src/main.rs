@@ -2,8 +2,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use im_server::assembly::{assemble, AssemblyConfig, StoreKind, Stores};
+use im_server::core::payment_events::PaymentEventConsumer;
 use im_server::core::{CoreConfig, HttpPayVerifier, PayOrderVerifier};
 use im_server::gateway::{GatewayConfig, JwtVerifier};
+use im_server::nats_consumer::{self, NatsConfig};
 use jsonwebtoken::Algorithm;
 
 /// 环境变量(均有默认值,除密钥外):
@@ -26,6 +28,10 @@ use jsonwebtoken::Algorithm;
 /// - `IM_PAY_BASE_URL`         pay-service 地址(如 `http://pay-service:8081`);设置后启用红包/转账支付单校验
 /// - `IM_PAY_INTERNAL_KEY`     调 pay-service 内部接口用的密钥(= pay-service 的 `PAY_INTERNAL_KEY`),设置了 `IM_PAY_BASE_URL` 时必填
 /// - `IM_PAY_TIMEOUT_MS`       调 pay-service 的总超时,默认 5000
+/// - `IM_NATS_URL`             设置后启用支付事件的 NATS JetStream 消费(如 `nats://nats:4222`);未设置则不启用
+/// - `IM_NATS_STREAM`          流名,默认 `PAY_EVENTS`
+/// - `IM_NATS_CONSUMER`        durable 消费者名,默认 `im-server-payment`
+/// - `IM_NATS_MAX_DELIVER`     最大投递次数,超过转死信主题,默认 10
 fn env_parse<T: std::str::FromStr>(key: &str, default: T) -> T {
     match std::env::var(key) {
         Ok(v) => v.parse().unwrap_or_else(|_| panic!("invalid {key}: {v}")),
@@ -164,8 +170,31 @@ async fn main() -> std::io::Result<()> {
     let im_server::assembly::Assembled {
         router: app,
         gateway,
-        ..
+        core,
     } = assemble(acfg);
+
+    let nats = match std::env::var("IM_NATS_URL").ok().filter(|u| !u.is_empty()) {
+        Some(url) => {
+            let mut ncfg = NatsConfig::new(url);
+            if let Ok(v) = std::env::var("IM_NATS_STREAM") {
+                ncfg.stream = v;
+            }
+            if let Ok(v) = std::env::var("IM_NATS_CONSUMER") {
+                ncfg.consumer = v;
+            }
+            ncfg.max_deliver = env_parse("IM_NATS_MAX_DELIVER", ncfg.max_deliver);
+            // 后台连接并带退避重连,不阻塞网关启动。
+            Some(nats_consumer::spawn(
+                ncfg,
+                Arc::new(PaymentEventConsumer::new(core)),
+                gateway.metrics().clone(),
+            ))
+        }
+        None => {
+            tracing::info!("IM_NATS_URL not set: payment event consumption from NATS is disabled");
+            None
+        }
+    };
 
     tracing::info!(%addr, "im-server listening");
     // 默认 backlog(tokio 为 1024,macOS 内核上限 128)在重连风暴下会丢 SYN;显式放大,
@@ -188,5 +217,9 @@ async fn main() -> std::io::Result<()> {
         tracing::info!("shutdown signal received");
         gw.shutdown().await;
     })
-    .await
+    .await?;
+    if let Some(n) = nats {
+        n.shutdown().await;
+    }
+    Ok(())
 }

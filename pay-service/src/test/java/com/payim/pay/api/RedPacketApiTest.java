@@ -69,10 +69,10 @@ class RedPacketApiTest {
     return u;
   }
 
-  private static String body(long conv, String kind, long total, int count) {
-    return "{\"conversationId\":"
+  private static String body(String conv, String kind, long total, int count) {
+    return "{\"conversationId\":\""
         + conv
-        + ",\"kind\":\""
+        + "\",\"kind\":\""
         + kind
         + "\",\"totalAmount\":"
         + total
@@ -82,7 +82,7 @@ class RedPacketApiTest {
   }
 
   private ResponseEntity<Map<String, Object>> create(
-      long sender, String key, long conv, String kind, long total, int count) {
+      long sender, String key, String conv, String kind, long total, int count) {
     return post("/red-packets", sender, key, body(conv, kind, total, count));
   }
 
@@ -106,14 +106,14 @@ class RedPacketApiTest {
     long a = funded(10_000);
     long b = newUser();
     long c = newUser();
-    long conv = membership.group(a, b, c);
+    String conv = membership.group(a, b, c);
 
     var created = create(a, "k1", conv, "FIXED", 3_000, 3);
     assertThat(created.getStatusCode()).isEqualTo(HttpStatus.OK);
     long id = num(created.getBody(), "id");
     assertThat(created.getBody()).containsEntry("status", "OPEN").containsEntry("kind", "FIXED");
     assertThat(num(created.getBody(), "senderId")).isEqualTo(a);
-    assertThat(num(created.getBody(), "conversationId")).isEqualTo(conv);
+    assertThat(created.getBody().get("conversationId")).isEqualTo(conv);
     assertThat(balance(a)).isEqualTo(7_000);
     assertThat(escrowBalance(id)).isEqualTo(3_000);
 
@@ -164,7 +164,7 @@ class RedPacketApiTest {
   @Test
   void postsRequireIdempotencyKeyAndSanitizeInput() {
     long a = funded(10_000);
-    long conv = membership.group(a);
+    String conv = membership.group(a);
     assertThat(post("/red-packets", a, null, body(conv, "FIXED", 100, 1)).getStatusCode())
         .isEqualTo(HttpStatus.BAD_REQUEST);
     assertThat(post("/red-packets/1/claim", a, null, null).getStatusCode())
@@ -182,10 +182,10 @@ class RedPacketApiTest {
             body(conv, "FIXED", 100, 201),
             body(conv, "FIXED", 200_000_000L, 1), // 超过单笔上限
             body(conv, "WHATEVER", 100, 1),
-            body(-1, "FIXED", 100, 1),
-            "{\"conversationId\":"
+            body("bad", "FIXED", 100, 1),
+            "{\"conversationId\":\""
                 + conv
-                + ",\"kind\":\"FIXED\",\"totalAmount\":\"100\",\"count\":1}",
+                + "\",\"kind\":\"FIXED\",\"totalAmount\":\"100\",\"count\":1}",
             "{\"kind\":\"FIXED\",\"totalAmount\":100,\"count\":1}",
             "not json")) {
       var r = post("/red-packets", a, UUID.randomUUID().toString(), bad);
@@ -203,7 +203,7 @@ class RedPacketApiTest {
   void createIsIdempotentPerUserAndConflictsOnDifferentBody() {
     long a = funded(10_000);
     long other = funded(10_000);
-    long conv = membership.group(a, other);
+    String conv = membership.group(a, other);
     var r1 = create(a, "same", conv, "FIXED", 1_000, 2);
     var r2 = create(a, "same", conv, "FIXED", 1_000, 2);
     assertThat(r2.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -224,7 +224,7 @@ class RedPacketApiTest {
   @Test
   void parallelCreateWithSameKeyDebitsOnce() throws Exception {
     long a = funded(10_000);
-    long conv = membership.group(a);
+    String conv = membership.group(a);
     var rs =
         runConcurrently(12, () -> create(a, "dup", conv, "FIXED", 1_000, 2).getBody().get("id"));
     assertThat(rs).allMatch(x -> x instanceof Number);
@@ -242,7 +242,7 @@ class RedPacketApiTest {
   @Test
   void insufficientFundsReturns422AndLeavesNoTrace() {
     long a = funded(500);
-    long conv = membership.group(a);
+    String conv = membership.group(a);
     var r = create(a, "poor", conv, "FIXED", 1_000, 1);
     assertThat(r.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
     assertThat(r.getBody()).containsEntry("code", "INSUFFICIENT_FUNDS");
@@ -260,13 +260,13 @@ class RedPacketApiTest {
   void cannotCreateInConversationYouAreNotIn() {
     long a = funded(10_000);
     long member = newUser();
-    long conv = membership.group(member);
+    String conv = membership.group(member);
     var r = create(a, "k", conv, "FIXED", 1_000, 1);
     assertThat(r.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     assertThat(r.getBody()).containsEntry("code", "FORBIDDEN");
     assertThat(balance(a)).isEqualTo(10_000);
     // 不存在的会话与"不是成员"表现一致
-    assertThat(create(a, "k2", 987_654_321L, "FIXED", 1_000, 1).getStatusCode())
+    assertThat(create(a, "k2", "g:987654321", "FIXED", 1_000, 1).getStatusCode())
         .isEqualTo(HttpStatus.FORBIDDEN);
   }
 
@@ -276,7 +276,7 @@ class RedPacketApiTest {
     long m1 = newUser();
     long m2 = newUser();
     long outsider = newUser();
-    long conv = membership.group(a, m1, m2);
+    String conv = membership.group(a, m1, m2);
     long id = num(create(a, "k", conv, "FIXED", 200, 2).getBody(), "id");
 
     for (int i = 0; i < 5; i++) {
@@ -300,7 +300,7 @@ class RedPacketApiTest {
   void memberWhoLeftTheGroupCanNoLongerClaim() {
     long a = funded(10_000);
     long m = newUser();
-    long conv = membership.group(a, m);
+    String conv = membership.group(a, m);
     long id = num(create(a, "k", conv, "FIXED", 200, 2).getBody(), "id");
     membership.remove(conv, m);
     assertThat(claim(id, m).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
@@ -312,7 +312,7 @@ class RedPacketApiTest {
     long a = funded(10_000);
     long b = newUser();
     long stranger = newUser();
-    long conv = membership.direct(a, b);
+    String conv = membership.direct(a, b);
 
     // 单聊只能发 1 份
     assertThat(create(a, "multi", conv, "FIXED", 200, 2).getStatusCode())
@@ -335,7 +335,7 @@ class RedPacketApiTest {
   void duplicateClaimReturnsFirstAmountAndCreditsOnce() {
     long a = funded(10_000);
     long b = newUser();
-    long conv = membership.group(a, b);
+    String conv = membership.group(a, b);
     long id = num(create(a, "k", conv, "RANDOM", 1_000, 5).getBody(), "id");
     var first = claim(id, b);
     var again = claim(id, b);
@@ -357,7 +357,7 @@ class RedPacketApiTest {
     long a = funded(10_000);
     long b = newUser();
     long c = newUser();
-    long conv = membership.group(a, b, c);
+    String conv = membership.group(a, b, c);
     long id = num(create(a, "k", conv, "FIXED", 100, 1).getBody(), "id");
     assertThat(claim(id, b).getStatusCode()).isEqualTo(HttpStatus.OK);
     var late = claim(id, c);
@@ -379,7 +379,7 @@ class RedPacketApiTest {
   void membershipOutageFailsClosedWith503AndDoesNotConsumeShares() {
     long a = funded(10_000);
     long b = newUser();
-    long conv = membership.group(a, b);
+    String conv = membership.group(a, b);
     long id = num(create(a, "k", conv, "FIXED", 100, 1).getBody(), "id");
     membership.down = true;
     try {
@@ -399,7 +399,7 @@ class RedPacketApiTest {
   void sameUserHammeringClaimIsPaidOnce() throws Exception {
     long a = funded(10_000);
     long b = newUser();
-    long conv = membership.group(a, b);
+    String conv = membership.group(a, b);
     long id = num(create(a, "k", conv, "RANDOM", 1_000, 10).getBody(), "id");
     var rs = runConcurrently(20, () -> claim(id, b));
     long amount = -1;
@@ -427,7 +427,7 @@ class RedPacketApiTest {
     }
     List<Long> members = new ArrayList<>(group);
     members.add(sender);
-    long conv = membership.group(members.toArray(Long[]::new));
+    String conv = membership.group(members.toArray(Long[]::new));
     long id = num(create(sender, "race", conv, "RANDOM", 10_000, shares).getBody(), "id");
 
     java.util.concurrent.atomic.AtomicInteger idx = new java.util.concurrent.atomic.AtomicInteger();

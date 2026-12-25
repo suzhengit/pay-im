@@ -118,16 +118,16 @@ class JdbcRedPacketTransactionTest {
     RedPacketService s = svc(new LedgerServiceAdapter(ledger), outbox);
     RedPacketView p =
         s.create(
-            "k" + UUID.randomUUID(), a, 4242L, RedPacketKind.FIXED, 100, 1, Duration.ofHours(1));
+            "k" + UUID.randomUUID(), a, "g:4242", RedPacketKind.FIXED, 100, 1, Duration.ofHours(1));
     assertThat(s.claim(p.id(), b).amount()).isEqualTo(100);
 
     String claimed = "redpacket.claimed:" + p.id() + ":" + b;
     assertThat(outboxRows(claimed)).isEqualTo(1);
     assertThat(outboxPayload(claimed))
-        .contains("\"conv_id\":4242")
+        .contains("\"conv_id\":\"g:4242\"")
         .contains("\"event\":\"CLAIMED\"");
     assertThat(outboxRows("redpacket.finished:" + p.id())).isEqualTo(1);
-    assertThat(outboxPayload("redpacket.finished:" + p.id())).contains("\"conv_id\":4242");
+    assertThat(outboxPayload("redpacket.finished:" + p.id())).contains("\"conv_id\":\"g:4242\"");
 
     // 重复领取:不重复入账,事件按业务键去重(仍只有一行)
     assertThat(s.claim(p.id(), b).firstTime()).isFalse();
@@ -142,7 +142,8 @@ class JdbcRedPacketTransactionTest {
     FlakyLedger flaky = new FlakyLedger(new LedgerServiceAdapter(ledger));
     RedPacketService s = svc(flaky, outbox);
     RedPacketView p =
-        s.create("k" + UUID.randomUUID(), a, 1L, RedPacketKind.FIXED, 200, 2, Duration.ofHours(1));
+        s.create(
+            "k" + UUID.randomUUID(), a, "g:1", RedPacketKind.FIXED, 200, 2, Duration.ofHours(1));
 
     flaky.failPay = true;
     assertThatThrownBy(() -> s.claim(p.id(), b)).isInstanceOf(IllegalStateException.class);
@@ -165,7 +166,8 @@ class JdbcRedPacketTransactionTest {
     PayEventPublisher[] pub = {outbox};
     RedPacketService s = svc(new LedgerServiceAdapter(ledger), e -> pub[0].publish(e));
     RedPacketView p =
-        s.create("k" + UUID.randomUUID(), a, 1L, RedPacketKind.FIXED, 100, 1, Duration.ofHours(1));
+        s.create(
+            "k" + UUID.randomUUID(), a, "g:1", RedPacketKind.FIXED, 100, 1, Duration.ofHours(1));
 
     pub[0] =
         (PayEvent e) -> {
@@ -201,7 +203,8 @@ class JdbcRedPacketTransactionTest {
     long b = newUser();
     RedPacketService s = svc(new LedgerServiceAdapter(ledger), outbox);
     RedPacketView p =
-        s.create("k" + UUID.randomUUID(), a, 77L, RedPacketKind.FIXED, 300, 3, Duration.ofHours(1));
+        s.create(
+            "k" + UUID.randomUUID(), a, "g:77", RedPacketKind.FIXED, 300, 3, Duration.ofHours(1));
     s.claim(p.id(), b);
     assertThat(ledger.userBalance(a)).isEqualTo(700);
 
@@ -210,7 +213,7 @@ class JdbcRedPacketTransactionTest {
     assertThat(ledger.userBalance(a)).isEqualTo(900);
     assertThat(repo().find(p.id()).orElseThrow().status()).isEqualTo(RedPacketStatus.EXPIRED);
     assertThat(outboxRows("redpacket.expired:" + p.id())).isEqualTo(1);
-    assertThat(outboxPayload("redpacket.expired:" + p.id())).contains("\"conv_id\":77");
+    assertThat(outboxPayload("redpacket.expired:" + p.id())).contains("\"conv_id\":\"g:77\"");
     assertThat(s.expire(p.id())).isZero(); // 幂等
     assertLedgerConsistent(jdbc);
   }
@@ -225,7 +228,8 @@ class JdbcRedPacketTransactionTest {
               throw new IllegalStateException("outbox down");
             });
     RedPacketView p =
-        s.create("k" + UUID.randomUUID(), a, 77L, RedPacketKind.FIXED, 300, 3, Duration.ofHours(1));
+        s.create(
+            "k" + UUID.randomUUID(), a, "g:77", RedPacketKind.FIXED, 300, 3, Duration.ofHours(1));
     clock.advance(Duration.ofHours(2));
     assertThatThrownBy(() -> s.expire(p.id())).isInstanceOf(IllegalStateException.class);
     // 退回记账随事务回滚:钱仍在中间户,状态转 REFUNDED_FAILED 等待人工(对账会报 ESCROW_RESIDUAL)

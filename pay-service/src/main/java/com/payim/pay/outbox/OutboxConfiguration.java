@@ -11,14 +11,15 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * outbox 装配。中继器默认关闭({@code payim.outbox.relay.enabled=true} 开启)。EventBus 默认内存实现,生产应提供 NATS 实现的 Bean
- * 覆盖。
+ * outbox 装配。中继器默认关闭({@code payim.outbox.relay.enabled=true} 开启)。EventBus 由 {@code
+ * payim.eventbus=memory|nats} 选择(默认 memory), nats 见 {@link NatsEventBusConfiguration}。
  */
 @Configuration(proxyBeanMethods = false)
 public class OutboxConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(EventBus.class)
+  @ConditionalOnProperty(name = "payim.eventbus", havingValue = "memory", matchIfMissing = true)
   EventBus eventBus() {
     return new InMemoryEventBus();
   }

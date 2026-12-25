@@ -35,7 +35,7 @@ class JdbcRedPacketRepositoryTest {
         id,
         "k" + UUID.randomUUID(),
         newUser(),
-        9L,
+        "g:9",
         RedPacketKind.RANDOM,
         amounts,
         now.plusSeconds(3600));
@@ -47,12 +47,12 @@ class JdbcRedPacketRepositoryTest {
     var r = repo();
     long id = r.nextId();
     String key = "k" + UUID.randomUUID();
-    var first = r.insertCreated(id, key, 5, 9L, RedPacketKind.FIXED, new long[] {10, 10}, now);
+    var first = r.insertCreated(id, key, 5, "g:9", RedPacketKind.FIXED, new long[] {10, 10}, now);
     assertThat(first.created()).isTrue();
     assertThat(first.packet().totalAmount()).isEqualTo(20);
-    assertThat(first.packet().conversationId()).isEqualTo(9L);
+    assertThat(first.packet().conversationId()).isEqualTo("g:9");
     var second =
-        r.insertCreated(r.nextId(), key, 5, 9L, RedPacketKind.FIXED, new long[] {10, 10}, now);
+        r.insertCreated(r.nextId(), key, 5, "g:9", RedPacketKind.FIXED, new long[] {10, 10}, now);
     assertThat(second.created()).isFalse();
     assertThat(second.packet().id()).isEqualTo(id);
     assertThat(r.stockSnapshot(id).unclaimed()).containsExactly(10L, 10L);
@@ -170,7 +170,7 @@ class JdbcRedPacketRepositoryTest {
                     r.nextId(),
                     "z" + UUID.randomUUID(),
                     1,
-                    1L,
+                    "g:1",
                     RedPacketKind.FIXED,
                     new long[] {5, 0},
                     now))

@@ -91,7 +91,7 @@ public class RedPacketService {
   public RedPacketView create(
       String idemKey,
       long senderId,
-      Long conversationId,
+      String conversationId,
       RedPacketKind kind,
       long totalAmount,
       int count,

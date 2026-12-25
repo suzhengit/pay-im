@@ -16,7 +16,7 @@ public interface MembershipSource {
     GROUP
   }
 
-  record ConversationMembers(long conversationId, ConversationType type, Set<Long> members) {
+  record ConversationMembers(String conversationId, ConversationType type, Set<Long> members) {
     public ConversationMembers {
       members = Set.copyOf(members);
     }
@@ -26,8 +26,8 @@ public interface MembershipSource {
     }
   }
 
-  /** 返回会话成员;会话不存在返回 empty。 */
-  Optional<ConversationMembers> members(long conversationId);
+  /** {@code conversationId} 是 IM 的会话 id 字符串:群 {@code g:<id>},单聊 {@code s:<小uid>:<大uid>}。 */
+  Optional<ConversationMembers> members(String conversationId);
 
   /** 成员数据源不可用(网络、超时、5xx、未授权、响应无法解析)。 */
   class MembershipUnavailableException extends RuntimeException {

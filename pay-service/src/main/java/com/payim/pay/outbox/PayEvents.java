@@ -43,7 +43,7 @@ public final class PayEvents {
 
   /** convId 非空时写入载荷 {@code conv_id},IM 侧据此定位会话(见 docs/consistency.md §5)。 */
   public static PayEvent redPacketClaimed(
-      long packetId, long userId, long amount, Instant now, Long convId) {
+      long packetId, long userId, long amount, Instant now, String convId) {
     Map<String, Object> p = base("RED_PACKET_EVENT", "CLAIMED", packetId, userId, amount, now);
     putConv(p, convId);
     return new PayEvent(
@@ -59,7 +59,7 @@ public final class PayEvents {
     return redPacketFinished(packetId, now, null);
   }
 
-  public static PayEvent redPacketFinished(long packetId, Instant now, Long convId) {
+  public static PayEvent redPacketFinished(long packetId, Instant now, String convId) {
     Map<String, Object> p = base("RED_PACKET_EVENT", "FINISHED", packetId, 0, 0, now);
     putConv(p, convId);
     return new PayEvent(
@@ -76,7 +76,7 @@ public final class PayEvents {
   }
 
   public static PayEvent redPacketExpired(
-      long packetId, long senderId, long refund, Instant now, Long convId) {
+      long packetId, long senderId, long refund, Instant now, String convId) {
     Map<String, Object> p = base("RED_PACKET_EVENT", "EXPIRED", packetId, senderId, refund, now);
     putConv(p, convId);
     return new PayEvent(
@@ -88,7 +88,7 @@ public final class PayEvents {
         p);
   }
 
-  private static void putConv(Map<String, Object> p, Long convId) {
+  private static void putConv(Map<String, Object> p, String convId) {
     if (convId != null) {
       p.put("conv_id", convId);
     }

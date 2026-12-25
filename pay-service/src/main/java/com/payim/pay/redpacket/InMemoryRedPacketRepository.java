@@ -16,7 +16,7 @@ public class InMemoryRedPacketRepository implements RedPacketRepository {
     final long id;
     final String idemKey;
     final long senderId;
-    final Long conversationId;
+    final String conversationId;
     final RedPacketKind kind;
     final long total;
     final int count;
@@ -32,7 +32,7 @@ public class InMemoryRedPacketRepository implements RedPacketRepository {
         long id,
         String idemKey,
         long senderId,
-        Long conversationId,
+        String conversationId,
         RedPacketKind kind,
         long[] amounts,
         Instant exp) {
@@ -88,7 +88,7 @@ public class InMemoryRedPacketRepository implements RedPacketRepository {
       long id,
       String idemKey,
       long senderId,
-      Long conversationId,
+      String conversationId,
       RedPacketKind kind,
       long[] amounts,
       Instant expireAt) {

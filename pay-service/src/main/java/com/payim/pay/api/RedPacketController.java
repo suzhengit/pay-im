@@ -109,7 +109,7 @@ public class RedPacketController {
     return v;
   }
 
-  private ConversationMembers conversation(long conversationId) {
+  private ConversationMembers conversation(String conversationId) {
     try {
       return membership
           .members(conversationId)

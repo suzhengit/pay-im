@@ -14,7 +14,7 @@ CREATE TABLE red_packet (
     id               bigint PRIMARY KEY,
     idem_key         varchar(200) NOT NULL,          -- "u{senderId}:{客户端幂等键}"
     sender_id        bigint NOT NULL,
-    conversation_id  bigint,
+    conversation_id  varchar(64),
     kind             varchar(16) NOT NULL DEFAULT 'RANDOM' CHECK (kind IN ('RANDOM','FIXED')),
     total_amount     bigint NOT NULL CHECK (total_amount > 0),
     total_count      int    NOT NULL CHECK (total_count > 0 AND total_count <= 200),

@@ -44,8 +44,7 @@ public class JdbcRedPacketRepository implements RedPacketRepository {
           + "remaining_amount, remaining_count, status, expire_at";
 
   private static RedPacketView map(ResultSet rs) throws SQLException {
-    long conv = rs.getLong("conversation_id");
-    Long convId = rs.wasNull() ? null : conv;
+    String convId = rs.getString("conversation_id");
     return new RedPacketView(
         rs.getLong("id"),
         rs.getString("idem_key"),
@@ -74,7 +73,7 @@ public class JdbcRedPacketRepository implements RedPacketRepository {
       long id,
       String idemKey,
       long senderId,
-      Long conversationId,
+      String conversationId,
       RedPacketKind kind,
       long[] amounts,
       Instant expireAt) {

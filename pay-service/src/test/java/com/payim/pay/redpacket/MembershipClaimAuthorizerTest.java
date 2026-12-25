@@ -18,7 +18,7 @@ class MembershipClaimAuthorizerTest {
       new RedPacketService(repo, ledger, new InMemoryClaimStock(), clock, new Random(5))
           .withClaimAuthorizer(auth);
 
-  RedPacketView packet(Long conv, int count) {
+  RedPacketView packet(String conv, int count) {
     ledger.deposit(1, 10_000);
     return svc.create(
         "k" + System.nanoTime(),
@@ -32,7 +32,7 @@ class MembershipClaimAuthorizerTest {
 
   @Test
   void groupPacketIsClaimableByCurrentMembersOnly() {
-    long conv = members.group(1L, 2L, 3L);
+    String conv = members.group(1L, 2L, 3L);
     RedPacketView p = packet(conv, 2);
     assertThat(auth.mayClaim(p.id(), 2)).isTrue();
     assertThat(auth.mayClaim(p.id(), 1)).isTrue(); // 发送者本人是群成员
@@ -47,7 +47,7 @@ class MembershipClaimAuthorizerTest {
 
   @Test
   void directPacketIsClaimableByTheOtherSideOnly() {
-    long conv = members.direct(1, 2);
+    String conv = members.direct(1, 2);
     RedPacketView p = packet(conv, 1);
     assertThat(auth.mayClaim(p.id(), 2)).isTrue();
     assertThat(auth.mayClaim(p.id(), 1)).isFalse();
@@ -60,14 +60,14 @@ class MembershipClaimAuthorizerTest {
   void packetWithoutConversationOrUnknownConversationOrUnknownPacketIsDenied() {
     RedPacketView noConv = packet(null, 1);
     assertThat(auth.mayClaim(noConv.id(), 2)).isFalse();
-    RedPacketView ghost = packet(123_456_789L, 1);
+    RedPacketView ghost = packet("g:123456789", 1);
     assertThat(auth.mayClaim(ghost.id(), 2)).isFalse();
     assertThat(auth.mayClaim(987_654L, 2)).isFalse();
   }
 
   @Test
   void outageFailsClosedWithUpstreamUnavailable() {
-    long conv = members.group(1L, 2L);
+    String conv = members.group(1L, 2L);
     RedPacketView p = packet(conv, 1);
     members.down = true;
     assertThatThrownBy(() -> svc.claim(p.id(), 2))

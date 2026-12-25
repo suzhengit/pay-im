@@ -30,6 +30,8 @@ pub struct Metrics {
     pub kicks_total: IntCounter,
     /// 被限流的上行帧数。
     pub rate_limited_total: IntCounter,
+    /// 支付事件消费结果,label result=success|duplicate|failure|dead_letter。
+    pub pay_events_total: IntCounterVec,
 }
 
 fn must<T>(r: prometheus::Result<T>) -> T {
@@ -67,6 +69,11 @@ impl Metrics {
             push_dropped_total: counter_vec("push_dropped_total", "Dropped pushes", &["reason"]),
             kicks_total: counter("kicks_total", "Multi-device kicks"),
             rate_limited_total: counter("rate_limited_total", "Rate limited inbound frames"),
+            pay_events_total: counter_vec(
+                "pay_events_total",
+                "Payment events consumed from NATS",
+                &["result"],
+            ),
             registry,
         }
     }

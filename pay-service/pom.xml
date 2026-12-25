@@ -19,6 +19,7 @@
   <properties>
     <java.version>21</java.version>
     <spotless.version>2.43.0</spotless.version>
+    <jnats.version>2.20.5</jnats.version>
   </properties>
   <dependencies>
     <dependency>
@@ -58,6 +59,11 @@
     <dependency>
       <groupId>org.springframework.data</groupId>
       <artifactId>spring-data-redis</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.nats</groupId>
+      <artifactId>jnats</artifactId>
+      <version>${jnats.version}</version>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>

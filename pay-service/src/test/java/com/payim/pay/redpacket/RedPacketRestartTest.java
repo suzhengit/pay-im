@@ -75,7 +75,7 @@ class RedPacketRestartTest {
     long b = TestSupport.newUser();
     long c = TestSupport.newUser();
     long d = TestSupport.newUser();
-    long conv = 31_337L;
+    String conv = "g:31337";
     long id;
     long bAmount;
     long cAmount;
@@ -90,9 +90,9 @@ class RedPacketRestartTest {
               "POST",
               "/red-packets",
               a,
-              "{\"conversationId\":"
+              "{\"conversationId\":\""
                   + conv
-                  + ",\"kind\":\"RANDOM\",\"totalAmount\":1000,\"count\":4}");
+                  + "\",\"kind\":\"RANDOM\",\"totalAmount\":1000,\"count\":4}");
       assertThat(created.get("_status").asInt()).isEqualTo(200);
       id = created.get("id").asLong();
       JsonNode rb = call(ctx, "POST", "/red-packets/" + id + "/claim", b, null);

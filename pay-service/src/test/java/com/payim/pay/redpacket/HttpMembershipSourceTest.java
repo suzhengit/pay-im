@@ -61,9 +61,9 @@ class HttpMembershipSourceTest {
 
   @Test
   void parsesMembersAndSendsInternalKey() {
-    body = "{\"conversation_id\":42,\"type\":\"GROUP\",\"member_uids\":[1,2,3]}";
-    var c = src.members(42).orElseThrow();
-    assertThat(path.get()).isEqualTo("/internal/v1/conversations/42/members");
+    body = "{\"conv_id\":\"g:42\",\"type\":\"group\",\"members\":[1,2,3]}";
+    var c = src.members("g:42").orElseThrow();
+    assertThat(path.get()).isEqualTo("/internal/v1/conversations/g:42/members");
     assertThat(key.get()).isEqualTo("secret-key-123456");
     assertThat(c.type()).isEqualTo(ConversationType.GROUP);
     assertThat(c.members()).containsExactlyInAnyOrder(1L, 2L, 3L);
@@ -74,7 +74,7 @@ class HttpMembershipSourceTest {
   @Test
   void notFoundMeansConversationDoesNotExist() {
     status = 404;
-    assertThat(src.members(1)).isEmpty();
+    assertThat(src.members("g:1")).isEmpty();
   }
 
   @Test
@@ -82,7 +82,7 @@ class HttpMembershipSourceTest {
     for (int s : new int[] {400, 401, 403, 500, 503}) {
       status = s;
       body = "{}";
-      assertThatThrownBy(() -> src.members(1))
+      assertThatThrownBy(() -> src.members("g:1"))
           .as("status " + s)
           .isInstanceOf(MembershipUnavailableException.class);
     }
@@ -92,14 +92,31 @@ class HttpMembershipSourceTest {
           "",
           "not json",
           "{}",
-          "{\"conversation_id\":2,\"type\":\"GROUP\",\"member_uids\":[1]}", // id 不一致
-          "{\"conversation_id\":1,\"type\":\"CHANNEL\",\"member_uids\":[1]}",
-          "{\"conversation_id\":1,\"type\":\"GROUP\",\"member_uids\":\"1\"}",
-          "{\"conversation_id\":1,\"type\":\"GROUP\",\"member_uids\":[\"1\"]}",
-          "{\"conversation_id\":1,\"type\":\"GROUP\",\"member_uids\":[-1]}"
+          "{\"conv_id\":\"g:2\",\"type\":\"group\",\"members\":[1]}", // id 不一致
+          "{\"conv_id\":\"g:1\",\"type\":\"channel\",\"members\":[1]}",
+          "{\"conv_id\":\"g:1\",\"type\":\"GROUP\",\"members\":[1]}", // 类型大小写必须与 im-server 一致
+          "{\"conv_id\":\"g:1\",\"type\":\"group\",\"members\":\"1\"}",
+          "{\"conv_id\":\"g:1\",\"type\":\"group\",\"members\":[\"1\"]}",
+          "{\"conv_id\":\"g:1\",\"type\":\"group\",\"members\":[-1]}",
+          "{\"conv_id\":\"g:1\",\"type\":\"group\",\"members\":[1,1]}", // 重复成员
+          "{\"conv_id\":\"s:1:2\",\"type\":\"single\",\"members\":[1,2,3]}", // 单聊必须 2 人
+          "{\"conversation_id\":1,\"type\":\"GROUP\",\"member_uids\":[1]}" // 旧文档字段名
         }) {
       body = bad;
-      assertThatThrownBy(() -> src.members(1))
+      assertThatThrownBy(() -> src.members("g:1"))
+          .as(bad)
+          .isInstanceOf(MembershipUnavailableException.class);
+    }
+  }
+
+  @Test
+  void parsesDirectConversationAndRejectsUnsafeIds() {
+    body = "{\"conv_id\":\"s:1:2\",\"type\":\"single\",\"members\":[1,2]}";
+    var c = src.members("s:1:2").orElseThrow();
+    assertThat(c.type()).isEqualTo(ConversationType.DIRECT);
+    assertThat(path.get()).isEqualTo("/internal/v1/conversations/s:1:2/members");
+    for (String bad : new String[] {"1", "g:0", "g:1/../x", "s:2:1x", "", "g:1?a=b"}) {
+      assertThatThrownBy(() -> src.members(bad))
           .as(bad)
           .isInstanceOf(MembershipUnavailableException.class);
     }
@@ -107,18 +124,18 @@ class HttpMembershipSourceTest {
 
   @Test
   void timeoutAndConnectionRefusedFailClosed() {
-    body = "{\"conversation_id\":1,\"type\":\"GROUP\",\"member_uids\":[1]}";
+    body = "{\"conv_id\":\"g:1\",\"type\":\"group\",\"members\":[1]}";
     delayMs = 1500;
-    assertThatThrownBy(() -> src.members(1)).isInstanceOf(MembershipUnavailableException.class);
+    assertThatThrownBy(() -> src.members("g:1")).isInstanceOf(MembershipUnavailableException.class);
     delayMs = 0;
     server.stop(0);
-    assertThatThrownBy(() -> src.members(1)).isInstanceOf(MembershipUnavailableException.class);
+    assertThatThrownBy(() -> src.members("g:1")).isInstanceOf(MembershipUnavailableException.class);
   }
 
   @Test
   void redirectsAreNotFollowed() {
     status = 302;
-    assertThatThrownBy(() -> src.members(1)).isInstanceOf(MembershipUnavailableException.class);
+    assertThatThrownBy(() -> src.members("g:1")).isInstanceOf(MembershipUnavailableException.class);
   }
 
   @Test

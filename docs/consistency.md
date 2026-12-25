@@ -78,3 +78,38 @@ sequenceDiagram
 ## 7. 未验证项
 
 PostgreSQL、NATS JetStream 与真实多进程场景均未验证(测试用 H2 + 内存队列)。
+
+## 8. NATS 主题与流
+
+发布端(pay-service)与消费端(im-server `src/nats_consumer.rs`)的传输契约。取代 §5 中"NATS 未接入"里 im-server 一侧的描述。
+
+| 项 | 值 |
+|---|---|
+| 流名 | `PAY_EVENTS`(File 存储,去重窗口 120s) |
+| 流主题 | `pay.events.>`(业务事件)、`pay.dead.>`(死信)。先建流的一方若只含 `pay.events.>`,im-server 启动时会补上 `pay.dead.>` |
+| 事件主题 | `pay.events.<event_type>`,如 `pay.events.transfer.completed`、`pay.events.redpacket.claimed`(§2 事件契约) |
+| 载荷 | UTF-8 JSON,字段见 §2;im-server 忽略未知字段 |
+| 发布头 | `Nats-Msg-Id = event_id`(流内去重) |
+| 消费者 | durable 拉取消费者 `im-server-payment`,过滤 `pay.events.>`,显式 ack,`ack_wait` 30s,`max_deliver` 10 |
+| 死信主题 | `pay.dead.events`,头 `Pay-Dead-Reason`、`Pay-Original-Subject`、`Pay-Deliveries`,`Nats-Msg-Id = dead-<原流序号>`,载荷为原样 |
+
+**消费流程**:`PaymentEventConsumer::handle` 成功(新写入或命中重复)→ ack;永久错误(载荷非法、无法定位会话)→ 先发死信、再 ack;暂时性错误 → `nak` 并延迟 `min(1s·2^(n-1), 60s)` 重投,第 `max_deliver` 次仍失败 → 发死信后 ack。死信发布失败则 nak,不丢事件。幂等键是业务键 `(msg_type, biz_id, event, actor_uid)`(§3.5),`event_id` 重新生成也不会出重复消息;`event_id` 只用于流内去重窗口。
+
+**启动与关闭**:`IM_NATS_URL` 未设置则不启用(info 日志);设置后在后台连接,失败按 1s 起翻倍、封顶 30s 退避重连,不阻塞网关启动。收到关闭信号并等网关排空后停止拉取,处理完在途消息再退出,未 ack 的由服务端重投。其它变量:`IM_NATS_STREAM`、`IM_NATS_CONSUMER`、`IM_NATS_MAX_DELIVER`。
+
+**指标**(`/metrics`):`im_pay_events_total{result="success|duplicate|failure|dead_letter"}`。`failure` 每次失败投递都计一次,`dead_letter` 计转入死信的事件数。
+
+**测试**:`im-server/tests/nats_consumer.rs`(真实 nats-server,`#[ignore]`,运行方法见文件头),覆盖重复投递去重、失败重投、超限与毒消息进死信、nats-server 宕机重启与消费者重启后续消费、服务端晚于 im-server 启动、发布端先建流。
+
+**未覆盖**:服务端在 `max_deliver` 之前因 `ack_wait` 超时(处理卡死)耗尽投递次数时,消息由 JetStream 停止投递但不会进我们的死信主题(需订阅 `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.*` 补偿,未做);集群/多副本流未验证。
+
+### 8.1 发布端实现(pay-service)
+
+`NatsEventBus`(`pay-service/.../outbox/`,依赖 `io.nats:jnats`)实现 `EventBus`:
+
+- 用 `payim.eventbus=nats|memory` 切换,**默认 `memory`**。`nats` 时读 `payim.nats.url`(默认 `nats://localhost:4222`)、`user`/`password` 或 `token`、`publish-timeout-ms`(5000)、`duplicate-window-seconds`(120,与上表一致)、`max-age-days`(7)、`replicas`(1)。
+- 发布 = `JetStream.publish(subject, payload, messageId=event_id, expectedStream=PAY_EVENTS)`,**收到 PubAck 才返回**;超时、断连、无 ack 都抛 `NatsPublishException`,由 `OutboxRelay` 退避重试。窗口内重复的 `event_id` 由服务端丢弃(PubAck 标记 duplicate,视为成功)。
+- 连接惰性建立:启动时 NATS 不可用不会拖垮 pay-service,首次发布时连接并确保流存在(不存在则按上表创建,仅含 `pay.events.>`;已存在则不改动,只校验覆盖 `pay.events.>`)。
+- 主题必须是 `pay.events.<非空后缀>`,`event_id` 不得为空,否则抛 `IllegalArgumentException`(不会重试)。
+
+**契约提醒(与 im-server 对齐的字段类型)**:载荷里的 `conv_id` 是**字符串**(群 `g:<id>`、单聊 `s:<小uid>:<大uid>`),与 im-server `PayEventEnvelope.conv_id: Option<String>` 一致;早期版本写的是整数,im-server 会判为非法载荷。pay-service 的红包 `conversation_id`(库表 `varchar(64)`、接口 `conversationId`)同样是这个字符串。

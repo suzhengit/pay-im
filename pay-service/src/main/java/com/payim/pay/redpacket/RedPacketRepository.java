@@ -19,7 +19,7 @@ public interface RedPacketRepository {
       long id,
       String idemKey,
       long senderId,
-      Long conversationId,
+      String conversationId,
       RedPacketKind kind,
       long[] amounts,
       Instant expireAt);

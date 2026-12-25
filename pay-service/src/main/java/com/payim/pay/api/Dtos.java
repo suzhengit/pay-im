@@ -19,6 +19,10 @@ import java.util.List;
 public final class Dtos {
   private Dtos() {}
 
+  /** IM 会话 id:群 g:&lt;id&gt;,单聊 s:&lt;小uid&gt;:&lt;大uid&gt;(与 im-server 一致,同时挡住路径注入)。 */
+  public static final String CONV_ID_PATTERN =
+      "g:[1-9][0-9]{0,18}|s:[1-9][0-9]{0,18}:[1-9][0-9]{0,18}";
+
   /** 单笔金额上限(分):1,000,000 元。限制爆仓/溢出/误操作的破坏面,真实风控限额另行配置。 */
   public static final long MAX_AMOUNT_CENT = 100_000_000L;
 
@@ -66,7 +70,7 @@ public final class Dtos {
 
   /** 发红包。ttlSeconds 缺省 24 小时。发送者取自令牌,会话成员资格由服务端校验。 */
   public record CreateRedPacketRequest(
-      @NotNull @Positive Long conversationId,
+      @NotNull @Pattern(regexp = CONV_ID_PATTERN) String conversationId,
       @NotNull RedPacketKind kind,
       @NotNull @Positive @Max(MAX_AMOUNT_CENT) Long totalAmount,
       @NotNull @Min(1) @Max(200) Integer count,
@@ -76,7 +80,7 @@ public final class Dtos {
   public record RedPacketResponse(
       long id,
       long senderId,
-      Long conversationId,
+      String conversationId,
       String kind,
       long totalAmount,
       int totalCount,
