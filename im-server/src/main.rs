@@ -1,7 +1,9 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use im_server::gateway::{Gateway, GatewayConfig, JwtVerifier};
+use im_server::assembly::{assemble, AssemblyConfig, StoreKind, Stores};
+use im_server::core::{CoreConfig, HttpPayVerifier, PayOrderVerifier};
+use im_server::gateway::{GatewayConfig, JwtVerifier};
 use jsonwebtoken::Algorithm;
 
 /// 环境变量(均有默认值,除密钥外):
@@ -16,6 +18,14 @@ use jsonwebtoken::Algorithm;
 /// - `IM_HEARTBEAT_INTERVAL_S` 心跳间隔,默认 25
 /// - `IM_LISTEN_BACKLOG`       listen backlog,默认 4096(受内核 somaxconn 限制)
 /// - `IM_SHUTDOWN_SPREAD_MS`   优雅关闭抖动窗口,默认 5000
+/// - `IM_STORE`                `memory`(默认,重启丢数据)或 `postgres`
+/// - `IM_DATABASE_URL`         `IM_STORE=postgres` 时必填;启动时自动执行 migrations
+/// - `IM_DB_MAX_CONNECTIONS`   连接池大小,默认 20
+/// - `IM_NODE_ID`              msg_id 节点号 0..1024,多实例必须各不相同,默认 0
+/// - `IM_INTERNAL_KEY`         内部接口 `X-Internal-Key`(≥16 字节);未配置则 `/internal/**` 全部 403
+/// - `IM_PAY_BASE_URL`         pay-service 地址(如 `http://pay-service:8081`);设置后启用红包/转账支付单校验
+/// - `IM_PAY_INTERNAL_KEY`     调 pay-service 内部接口用的密钥(= pay-service 的 `PAY_INTERNAL_KEY`),设置了 `IM_PAY_BASE_URL` 时必填
+/// - `IM_PAY_TIMEOUT_MS`       调 pay-service 的总超时,默认 5000
 fn env_parse<T: std::str::FromStr>(key: &str, default: T) -> T {
     match std::env::var(key) {
         Ok(v) => v.parse().unwrap_or_else(|_| panic!("invalid {key}: {v}")),
@@ -95,11 +105,67 @@ async fn main() -> std::io::Result<()> {
         )),
         ..defaults
     };
-    let gateway = Arc::new(
-        Gateway::new(cfg, build_verifier())
-            .with_metrics_token(std::env::var("IM_METRICS_TOKEN").ok()),
+    let kind = StoreKind::parse(
+        std::env::var("IM_STORE").ok().as_deref(),
+        std::env::var("IM_DATABASE_URL").ok().as_deref(),
+        env_parse("IM_DB_MAX_CONNECTIONS", 20u32),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let stores = Stores::open(&kind)
+        .await
+        .unwrap_or_else(|e| panic!("open store failed: {e}"));
+    tracing::info!(
+        store = match kind {
+            StoreKind::Memory => "memory",
+            StoreKind::Postgres { .. } => "postgres",
+        },
+        "store ready"
     );
-    let app = im_server::app().merge(gateway.router());
+    if kind == StoreKind::Memory {
+        tracing::warn!("IM_STORE=memory: messages are lost on restart (dev only)");
+    }
+
+    let pay_verifier: Option<Arc<dyn PayOrderVerifier>> = match std::env::var("IM_PAY_BASE_URL") {
+        Ok(base) if !base.is_empty() => {
+            let key = std::env::var("IM_PAY_INTERNAL_KEY")
+                .ok()
+                .filter(|k| !k.is_empty())
+                .expect("IM_PAY_BASE_URL is set but IM_PAY_INTERNAL_KEY is missing");
+            let timeout = std::time::Duration::from_millis(env_parse("IM_PAY_TIMEOUT_MS", 5000u64));
+            Some(Arc::new(
+                HttpPayVerifier::new(&base, &key, timeout)
+                    .unwrap_or_else(|e| panic!("invalid pay-service config: {e}")),
+            ))
+        }
+        _ => {
+            tracing::warn!("IM_PAY_BASE_URL not set: red packet / transfer messages are rejected");
+            None
+        }
+    };
+    let internal_key = std::env::var("IM_INTERNAL_KEY").ok();
+    if internal_key.as_deref().map_or(true, |k| {
+        k.len() < im_server::http_api::MIN_INTERNAL_KEY_LEN
+    }) {
+        tracing::warn!(
+            "IM_INTERNAL_KEY not set or shorter than 16 bytes: /internal/v1/* returns 403"
+        );
+    }
+
+    let core_defaults = CoreConfig::default();
+    let mut acfg = AssemblyConfig::new(build_verifier(), stores);
+    acfg.gateway = cfg;
+    acfg.core = CoreConfig {
+        node_id: env_parse("IM_NODE_ID", core_defaults.node_id),
+        ..core_defaults
+    };
+    acfg.pay_verifier = pay_verifier;
+    acfg.internal_key = internal_key;
+    acfg.metrics_token = std::env::var("IM_METRICS_TOKEN").ok();
+    let im_server::assembly::Assembled {
+        router: app,
+        gateway,
+        ..
+    } = assemble(acfg);
 
     tracing::info!(%addr, "im-server listening");
     // 默认 backlog(tokio 为 1024,macOS 内核上限 128)在重连风暴下会丢 SYN;显式放大,

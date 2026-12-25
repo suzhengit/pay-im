@@ -102,7 +102,7 @@ class RedPacketConcurrencyTest {
   void verify(Setup s, AtomicInteger success) {
     Map<Long, Long> perUser = new ConcurrentHashMap<>();
     for (long id : s.ids()) {
-      Map<Long, Long> claims = s.repo().claims(id);
+      Map<Long, Long> claims = s.repo().claimedAmounts(id);
       // 每个红包恰好发完,不多不少
       assertThat(claims).as("packet %d claimers", id).hasSize(SHARES);
       assertThat(claims.values().stream().mapToLong(Long::longValue).sum())

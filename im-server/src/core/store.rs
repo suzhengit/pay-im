@@ -17,6 +17,17 @@ pub trait MessageStore: Send + Sync {
     /// 发送者(非 0)的已读游标自动推进到该消息。
     async fn append(&self, msg: Message) -> CoreResult<AppendOutcome>;
 
+    /// 按去重键 `(sender_uid, client_msg_id)` 查已写入的消息。发送链路在调用支付校验前先查它,
+    /// 使得"绑定成功但入库失败"后的重发直接返回首次结果,不会再次绑定支付单。
+    /// 默认实现返回 `None`(不做预检,仍由 `append` 原子去重)。
+    async fn find_by_client_msg_id(
+        &self,
+        _sender_uid: Uid,
+        _client_msg_id: &str,
+    ) -> CoreResult<Option<Message>> {
+        Ok(None)
+    }
+
     /// `seq > after_seq` 的消息,按 seq 升序,最多 `limit` 条。
     async fn range_after(
         &self,

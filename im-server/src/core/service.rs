@@ -212,8 +212,20 @@ impl ImCore {
             }
         };
 
+        // 重发预检:同一 (sender, client_msg_id) 已落库则直接返回首次结果,不再生成 msg_id、
+        // 不再调用支付层绑定。只对支付消息做(普通消息由 append 原子去重即可,省一次查询)。
+        let is_pay = matches!(msg_type, MsgType::RedPacket | MsgType::Transfer);
+        if is_pay {
+            if let Some(first) = self
+                .store
+                .find_by_client_msg_id(who.uid, &req.client_msg_id)
+                .await?
+            {
+                return Ok(ack_of(&first, true));
+            }
+        }
         let msg_id = self.ids.next()?;
-        if matches!(msg_type, MsgType::RedPacket | MsgType::Transfer) {
+        if is_pay {
             let v = self.verifier.as_ref().ok_or_else(|| {
                 CoreError::PayOrderInvalid("payment verifier not configured".into())
             })?;

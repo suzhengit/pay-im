@@ -9,6 +9,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{PgConnection, Row};
 
 use super::error::{CoreError, CoreResult};
+use super::social::{GroupInfo, SocialStore};
 use super::store::MessageStore;
 use super::types::{parse_conv_id, AppendOutcome, ConvKind, ReadAdvance, Uid, UserConv};
 use crate::proto::{Message, MsgContent};
@@ -197,6 +198,15 @@ impl MessageStore for PgStore {
             }
             Err(e) => Err(e.into()),
         }
+    }
+
+    async fn find_by_client_msg_id(
+        &self,
+        sender_uid: Uid,
+        client_msg_id: &str,
+    ) -> CoreResult<Option<Message>> {
+        let mut conn = self.pool.acquire().await?;
+        find_dup(&mut conn, sender_uid, client_msg_id).await
     }
 
     async fn range_after(
@@ -399,5 +409,93 @@ impl MessageStore for PgStore {
             })
             .collect::<Result<_, sqlx::Error>>()
             .map_err(Into::into)
+    }
+}
+
+fn row_to_group(r: &PgRow) -> Result<GroupInfo, sqlx::Error> {
+    Ok(GroupInfo {
+        group_id: r.try_get::<i64, _>("group_id")? as u64,
+        name: r.try_get("name")?,
+        owner_uid: r.try_get::<i64, _>("owner_uid")? as u64,
+        open_join: r.try_get("open_join")?,
+        created_at_ms: r.try_get("created_at_ms")?,
+    })
+}
+
+#[async_trait]
+impl SocialStore for PgStore {
+    async fn add_friend(&self, a: Uid, b: Uid, now_ms: i64) -> CoreResult<bool> {
+        let mut tx = self.pool.begin().await?;
+        let mut new = false;
+        for (x, y) in [(a, b), (b, a)] {
+            let r = sqlx::query(
+                "INSERT INTO im.friend (uid, friend_uid, created_at_ms) VALUES ($1, $2, $3) \
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(x as i64)
+            .bind(y as i64)
+            .bind(now_ms)
+            .execute(&mut *tx)
+            .await?;
+            if x == a {
+                new = r.rows_affected() > 0;
+            }
+        }
+        tx.commit().await?;
+        Ok(new)
+    }
+
+    async fn friends(&self, uid: Uid) -> CoreResult<Vec<Uid>> {
+        let rows: Vec<i64> = sqlx::query_scalar(
+            "SELECT friend_uid FROM im.friend WHERE uid = $1 ORDER BY friend_uid",
+        )
+        .bind(uid as i64)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|u| u as u64).collect())
+    }
+
+    async fn create_group(
+        &self,
+        owner: Uid,
+        name: &str,
+        open_join: bool,
+        now_ms: i64,
+    ) -> CoreResult<GroupInfo> {
+        let row = sqlx::query(
+            "INSERT INTO im.chat_group (name, owner_uid, open_join, created_at_ms) \
+             VALUES ($1, $2, $3, $4) \
+             RETURNING group_id, name, owner_uid, open_join, created_at_ms",
+        )
+        .bind(name)
+        .bind(owner as i64)
+        .bind(open_join)
+        .bind(now_ms)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row_to_group(&row)?)
+    }
+
+    async fn group_info(&self, group_id: u64) -> CoreResult<Option<GroupInfo>> {
+        let row = sqlx::query(
+            "SELECT group_id, name, owner_uid, open_join, created_at_ms \
+             FROM im.chat_group WHERE group_id = $1",
+        )
+        .bind(group_id as i64)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.as_ref().map(row_to_group).transpose()?)
+    }
+
+    async fn group_infos(&self, group_ids: &[u64]) -> CoreResult<Vec<GroupInfo>> {
+        let ids: Vec<i64> = group_ids.iter().map(|g| *g as i64).collect();
+        let rows = sqlx::query(
+            "SELECT group_id, name, owner_uid, open_join, created_at_ms \
+             FROM im.chat_group WHERE group_id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().map(row_to_group).collect::<Result<_, _>>()?)
     }
 }

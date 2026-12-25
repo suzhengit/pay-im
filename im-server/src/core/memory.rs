@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 use async_trait::async_trait;
 
 use super::error::CoreResult;
+use super::social::{GroupInfo, SocialStore};
 use super::store::MessageStore;
 use super::types::{parse_conv_id, AppendOutcome, ConvKind, ReadAdvance, Uid, UserConv};
 use crate::proto::Message;
@@ -27,6 +28,9 @@ struct Inner {
     /// (uid, conv_id) -> read_seq
     user_convs: HashMap<(Uid, String), u64>,
     acks: HashMap<(Uid, String, String), u64>,
+    friends: HashMap<Uid, BTreeSet<Uid>>,
+    group_meta: HashMap<u64, GroupInfo>,
+    next_group_id: u64,
 }
 
 #[derive(Default)]
@@ -74,6 +78,17 @@ impl MessageStore for MemoryStore {
             *r = (*r).max(seq);
         }
         Ok(AppendOutcome::Inserted(msg))
+    }
+
+    async fn find_by_client_msg_id(
+        &self,
+        sender_uid: Uid,
+        client_msg_id: &str,
+    ) -> CoreResult<Option<Message>> {
+        let g = self.lock();
+        Ok(g.dedup
+            .get(&(sender_uid, client_msg_id.to_string()))
+            .map(|(conv, seq)| g.convs[conv].msgs[(*seq - 1) as usize].clone()))
     }
 
     async fn range_after(
@@ -208,6 +223,57 @@ impl MessageStore for MemoryStore {
                 read_seq: *read,
                 last_msg_time_ms: g.convs.get(conv_id).map_or(0, |c| c.last_msg_time_ms),
             })
+            .collect())
+    }
+}
+
+#[async_trait]
+impl SocialStore for MemoryStore {
+    async fn add_friend(&self, a: Uid, b: Uid, _now_ms: i64) -> CoreResult<bool> {
+        let mut g = self.lock();
+        let new = g.friends.entry(a).or_default().insert(b);
+        g.friends.entry(b).or_default().insert(a);
+        Ok(new)
+    }
+
+    async fn friends(&self, uid: Uid) -> CoreResult<Vec<Uid>> {
+        Ok(self
+            .lock()
+            .friends
+            .get(&uid)
+            .map(|s| s.iter().copied().collect())
+            .unwrap_or_default())
+    }
+
+    async fn create_group(
+        &self,
+        owner: Uid,
+        name: &str,
+        open_join: bool,
+        now_ms: i64,
+    ) -> CoreResult<GroupInfo> {
+        let mut g = self.lock();
+        g.next_group_id += 1;
+        let info = GroupInfo {
+            group_id: g.next_group_id,
+            name: name.to_string(),
+            owner_uid: owner,
+            open_join,
+            created_at_ms: now_ms,
+        };
+        g.group_meta.insert(info.group_id, info.clone());
+        Ok(info)
+    }
+
+    async fn group_info(&self, group_id: u64) -> CoreResult<Option<GroupInfo>> {
+        Ok(self.lock().group_meta.get(&group_id).cloned())
+    }
+
+    async fn group_infos(&self, group_ids: &[u64]) -> CoreResult<Vec<GroupInfo>> {
+        let g = self.lock();
+        Ok(group_ids
+            .iter()
+            .filter_map(|id| g.group_meta.get(id).cloned())
             .collect())
     }
 }

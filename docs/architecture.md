@@ -439,3 +439,10 @@ pay-im/
 | D5 | PG 存账本与 outbox | 本地 ACID 是一致性根基 | 单库写入上限 |
 | D6 | Transactional Outbox + 幂等消费 | 无需分布式事务即可保证最终一致 | 消息延迟、需对账兜底 |
 | D7 | Redis 仅作加速层 | 在线状态/红包热点 | 需处理丢失重建 |
+
+## 附:im-server 已实现的对外/对内接口(追加说明)
+
+- **消息链路**:`main` 用 `assembly::assemble` 装配 `Gateway` + `CoreDispatcher`(替换原 `NoopDispatcher`),存储由 `IM_STORE=memory|postgres` 选择(postgres 需 `IM_DATABASE_URL`,启动时自动执行 `migrations/`)。链路:WS 帧 → `ImCore`(校验、去重、seq、落库)→ 在线直推 / 离线留存 → `SendMsgAck`。
+- **红包/转账**:配置 `IM_PAY_BASE_URL` + `IM_PAY_INTERNAL_KEY` 后,`HttpPayVerifier` 在落库前调用 pay-service `POST /internal/v1/orders/{no}/bind` 校验并绑定支付单;未配置则红包/转账消息一律拒绝。契约见 [internal-api.md](internal-api.md)。
+- **用户接口(JWT,`Authorization: Bearer`)**:`POST|GET /v1/friends`、`POST /v1/groups`、`GET /v1/groups/{id}`、`POST /v1/groups/{id}/members`、`DELETE /v1/groups/{id}/members/{uid}`、`POST /v1/groups/{id}/join|leave`、`GET /v1/conversations`。好友为直接建立的双向关系(无申请/同意流程);加好友目前不是单聊的前置条件。
+- **内部接口(`X-Internal-Key`,`IM_INTERNAL_KEY`,未配置即 403)**:`GET /internal/v1/conversations/{conv_id}/members`,供 pay-service 校验群成员。

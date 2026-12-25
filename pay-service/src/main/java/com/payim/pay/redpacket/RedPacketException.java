@@ -12,7 +12,11 @@ public class RedPacketException extends RuntimeException {
     INSUFFICIENT_FUNDS,
     ILLEGAL_TRANSITION,
     /** 无权领取(例如不是红包所在群的成员)。 */
-    FORBIDDEN
+    FORBIDDEN,
+    /** 同一幂等键对应的请求内容不同。 */
+    IDEMPOTENCY_CONFLICT,
+    /** 依赖的外部服务(会话成员查询)不可用,已按拒绝处理。 */
+    UPSTREAM_UNAVAILABLE
   }
 
   private final Code code;

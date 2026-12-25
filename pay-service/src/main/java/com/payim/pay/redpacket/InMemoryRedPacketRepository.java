@@ -16,23 +16,34 @@ public class InMemoryRedPacketRepository implements RedPacketRepository {
     final long id;
     final String idemKey;
     final long senderId;
+    final Long conversationId;
     final RedPacketKind kind;
     final long total;
     final int count;
     final Instant expireAt;
     final long[] slots;
     final Long[] claimers;
+    final Instant[] claimedAt;
     long remainingAmount;
     int remainingCount;
     RedPacketStatus status = RedPacketStatus.CREATED;
 
-    Row(long id, String idemKey, long senderId, RedPacketKind kind, long[] amounts, Instant exp) {
+    Row(
+        long id,
+        String idemKey,
+        long senderId,
+        Long conversationId,
+        RedPacketKind kind,
+        long[] amounts,
+        Instant exp) {
       this.id = id;
       this.idemKey = idemKey;
       this.senderId = senderId;
+      this.conversationId = conversationId;
       this.kind = kind;
       this.slots = amounts.clone();
       this.claimers = new Long[amounts.length];
+      this.claimedAt = new Instant[amounts.length];
       this.count = amounts.length;
       long sum = 0;
       for (long a : amounts) {
@@ -52,6 +63,7 @@ public class InMemoryRedPacketRepository implements RedPacketRepository {
           id,
           idemKey,
           senderId,
+          conversationId,
           kind,
           total,
           count,
@@ -76,10 +88,11 @@ public class InMemoryRedPacketRepository implements RedPacketRepository {
       long id,
       String idemKey,
       long senderId,
+      Long conversationId,
       RedPacketKind kind,
       long[] amounts,
       Instant expireAt) {
-    Row row = new Row(id, idemKey, senderId, kind, amounts, expireAt);
+    Row row = new Row(id, idemKey, senderId, conversationId, kind, amounts, expireAt);
     Long existing = byKey.putIfAbsent(idemKey, id); // 唯一索引 idem_key
     if (existing != null) {
       Row e = rows.get(existing);
@@ -168,6 +181,7 @@ public class InMemoryRedPacketRepository implements RedPacketRepository {
         throw new IllegalStateException("over-issue detected on packet " + id);
       }
       r.claimers[pick] = userId;
+      r.claimedAt[pick] = now;
       r.remainingAmount -= amount;
       r.remainingCount--;
       if (r.remainingCount == 0) {
@@ -184,6 +198,7 @@ public class InMemoryRedPacketRepository implements RedPacketRepository {
       for (int i = 0; i < r.count; i++) {
         if (r.claimers[i] != null && r.claimers[i] == userId) {
           r.claimers[i] = null;
+          r.claimedAt[i] = null;
           r.remainingAmount += r.slots[i];
           r.remainingCount++;
           // SQL 版本领取与记账在同一事务,不会出现回退;内存版为演示补偿路径直接复位。
@@ -246,8 +261,22 @@ public class InMemoryRedPacketRepository implements RedPacketRepository {
     }
   }
 
+  @Override
+  public List<ClaimRecord> claims(long id) {
+    Row r = row(id);
+    synchronized (r) {
+      List<ClaimRecord> out = new ArrayList<>();
+      for (int i = 0; i < r.count; i++) {
+        if (r.claimers[i] != null) {
+          out.add(new ClaimRecord(r.claimers[i], r.slots[i], r.claimedAt[i]));
+        }
+      }
+      return out;
+    }
+  }
+
   /** 测试用:每个领取者 -> 金额。 */
-  public Map<Long, Long> claims(long id) {
+  public Map<Long, Long> claimedAmounts(long id) {
     return stockSnapshot(id).claimed();
   }
 }

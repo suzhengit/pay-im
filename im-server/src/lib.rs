@@ -1,7 +1,9 @@
 //! PayIM 实时 IM 层。模块划分见 docs/architecture.md §2.2。
 
+pub mod assembly;
 pub mod core;
 pub mod gateway;
+pub mod http_api;
 pub mod metrics;
 pub mod presence;
 

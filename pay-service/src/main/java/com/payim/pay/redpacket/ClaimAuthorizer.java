@@ -12,4 +12,9 @@ public interface ClaimAuthorizer {
   ClaimAuthorizer ALLOW_ALL = (packetId, userId) -> true;
 
   boolean mayClaim(long packetId, long userId);
+
+  /** 是否可查看红包详情与领取记录。默认与领取资格相同;实现可放宽(例如单聊红包的发送者能看自己发的)。 */
+  default boolean mayView(long packetId, long userId) {
+    return mayClaim(packetId, userId);
+  }
 }

@@ -66,6 +66,7 @@ impl RevocationChecker for NoRevocation {
     }
 }
 
+#[derive(Clone)]
 struct KeyEntry {
     kid: Option<String>,
     alg: Algorithm,
@@ -76,6 +77,7 @@ struct KeyEntry {
 /// 不会出现"永不过期"的令牌被长期接受。
 pub const DEFAULT_MAX_TOKEN_TTL_S: i64 = 24 * 3600;
 
+#[derive(Clone)]
 pub struct JwtVerifier {
     keys: Vec<KeyEntry>,
     max_ttl_s: i64,
@@ -139,6 +141,20 @@ impl JwtVerifier {
 
     /// 验签并检查 `did`。吊销检查由调用方在此之后做(需要 await)。
     pub fn verify(&self, token: &str, device_id: &str, now_ms: i64) -> Result<Identity, AuthError> {
+        self.verify_inner(token, Some(device_id), now_ms)
+    }
+
+    /// HTTP 接口鉴权:同样的验签/有效期规则,但不要求绑定设备(`did`)。
+    pub fn verify_http(&self, token: &str, now_ms: i64) -> Result<Identity, AuthError> {
+        self.verify_inner(token, None, now_ms)
+    }
+
+    fn verify_inner(
+        &self,
+        token: &str,
+        device_id: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Identity, AuthError> {
         let header = decode_header(token).map_err(|_| AuthError::Invalid)?;
         let entry = self
             .keys
@@ -161,9 +177,11 @@ impl JwtVerifier {
             // uid 0 是系统身份,不允许作为连接用户。
             return Err(AuthError::Invalid);
         }
-        match c.did.as_deref() {
-            Some(d) if !device_id.is_empty() && d == device_id => {}
-            _ => return Err(AuthError::DeviceMismatch),
+        if let Some(device_id) = device_id {
+            match c.did.as_deref() {
+                Some(d) if !device_id.is_empty() && d == device_id => {}
+                _ => return Err(AuthError::DeviceMismatch),
+            }
         }
         let expire_at_ms = c.exp.saturating_mul(1000);
         if expire_at_ms <= now_ms {

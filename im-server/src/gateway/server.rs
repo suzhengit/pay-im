@@ -181,7 +181,7 @@ impl MessageSink for Registry {
 }
 
 /// 常量时间比较,避免通过响应时间逐字节猜令牌。
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

@@ -16,7 +16,13 @@ public interface RedPacketRepository {
 
   /** 以 CREATED 状态插入并预分配槽位。idemKey 已存在时返回已有红包且 created=false。 */
   InsertResult insertCreated(
-      long id, String idemKey, long senderId, RedPacketKind kind, long[] amounts, Instant expireAt);
+      long id,
+      String idemKey,
+      long senderId,
+      Long conversationId,
+      RedPacketKind kind,
+      long[] amounts,
+      Instant expireAt);
 
   record InsertResult(RedPacketView packet, boolean created) {}
 
@@ -36,7 +42,7 @@ public interface RedPacketRepository {
 
   record Reservation(long amount, boolean duplicate) {}
 
-  /** 撤销预占(记账失败)。 */
+  /** 撤销预占(记账失败)。数据库实现中领取与记账处于同一事务,失败时整体回滚,所以这里是空操作;内存实现没有事务,需要显式复位。 */
   void revertClaim(long id, long userId);
 
   /** 原子 OPEN -> EXPIRED 并返回应退回的剩余金额;不满足条件(非 OPEN 或未到期)返回 empty。 */
@@ -51,4 +57,12 @@ public interface RedPacketRepository {
   StockSnapshot stockSnapshot(long id);
 
   record StockSnapshot(List<Long> unclaimed, Map<Long, Long> claimed) {}
+
+  /** 领取记录,按领取先后(槽位序号)排列。 */
+  List<ClaimRecord> claims(long id);
+
+  /**
+   * @param claimedAt 领取时间(服务端时钟)
+   */
+  record ClaimRecord(long userId, long amount, Instant claimedAt) {}
 }

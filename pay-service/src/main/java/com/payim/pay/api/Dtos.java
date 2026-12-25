@@ -1,13 +1,19 @@
 package com.payim.pay.api;
 
 import com.payim.pay.account.ChannelOrder;
+import com.payim.pay.redpacket.RedPacketKind;
+import com.payim.pay.redpacket.RedPacketRepository.ClaimRecord;
+import com.payim.pay.redpacket.RedPacketService.ClaimResult;
+import com.payim.pay.redpacket.RedPacketView;
 import com.payim.pay.transfer.Transfer;
 import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import java.time.Instant;
+import java.util.List;
 
 /** 接口请求/响应体。金额一律为分(long)。 */
 public final class Dtos {
@@ -57,4 +63,57 @@ public final class Dtos {
   }
 
   public record BalanceResponse(long userId, long balance) {}
+
+  /** 发红包。ttlSeconds 缺省 24 小时。发送者取自令牌,会话成员资格由服务端校验。 */
+  public record CreateRedPacketRequest(
+      @NotNull @Positive Long conversationId,
+      @NotNull RedPacketKind kind,
+      @NotNull @Positive @Max(MAX_AMOUNT_CENT) Long totalAmount,
+      @NotNull @Min(1) @Max(200) Integer count,
+      @Min(60) @Max(604_800) Integer ttlSeconds) {}
+
+  /** myAmount:当前用户领到的金额,未领为空(仅详情接口填充)。 */
+  public record RedPacketResponse(
+      long id,
+      long senderId,
+      Long conversationId,
+      String kind,
+      long totalAmount,
+      int totalCount,
+      long remainingAmount,
+      int remainingCount,
+      String status,
+      Instant expireAt,
+      Long myAmount) {
+    static RedPacketResponse of(RedPacketView v, Long myAmount) {
+      return new RedPacketResponse(
+          v.id(),
+          v.senderId(),
+          v.conversationId(),
+          v.kind().name(),
+          v.totalAmount(),
+          v.totalCount(),
+          v.remainingAmount(),
+          v.remainingCount(),
+          v.status().name(),
+          v.expireAt(),
+          myAmount);
+    }
+  }
+
+  public record ClaimResponse(long packetId, long amount, boolean firstTime) {
+    static ClaimResponse of(long packetId, ClaimResult r) {
+      return new ClaimResponse(packetId, r.amount(), r.firstTime());
+    }
+  }
+
+  public record ClaimItem(long userId, long amount, Instant claimedAt) {}
+
+  public record ClaimListResponse(long packetId, List<ClaimItem> claims) {
+    static ClaimListResponse of(long packetId, List<ClaimRecord> rs) {
+      return new ClaimListResponse(
+          packetId,
+          rs.stream().map(r -> new ClaimItem(r.userId(), r.amount(), r.claimedAt())).toList());
+    }
+  }
 }
