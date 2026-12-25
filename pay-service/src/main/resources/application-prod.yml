@@ -1,0 +1,8 @@
+spring:
+  datasource:
+    url: ${PAY_DB_URL:jdbc:postgresql://localhost:5432/payim?currentSchema=pay}
+    username: ${PAY_DB_USER:pay}
+    password: ${PAY_DB_PASSWORD:}
+  flyway:
+    schemas: pay
+    default-schema: pay

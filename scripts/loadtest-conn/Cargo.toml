@@ -1,0 +1,18 @@
+[package]
+name = "loadtest-conn"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# 独立于 im-server 的 workspace;只复用其 proto 类型。
+[workspace]
+
+[dependencies]
+im-server = { path = "../../im-server", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+tokio-tungstenite = "0.24"
+futures-util = "0.3"
+jsonwebtoken = "9"
+prost = "0.13"
+serde_json = "1"

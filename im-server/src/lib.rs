@@ -2,6 +2,7 @@
 
 pub mod core;
 pub mod gateway;
+pub mod metrics;
 pub mod presence;
 
 /// 由 ../proto/im.proto 生成的协议类型。
