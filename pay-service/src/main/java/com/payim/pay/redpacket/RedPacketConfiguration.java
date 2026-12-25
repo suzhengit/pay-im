@@ -4,6 +4,7 @@ import com.payim.pay.outbox.PayEventPublisher;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -32,8 +33,21 @@ public class RedPacketConfiguration {
       RedPacketRepository repo,
       LedgerPort ledger,
       ClaimStock stock,
-      ObjectProvider<PayEventPublisher> events) {
+      ObjectProvider<PayEventPublisher> events,
+      ObjectProvider<ClaimAuthorizer> authorizer,
+      @Value("${payim.redpacket.unrestricted-claim:false}") boolean unrestricted) {
+    ClaimAuthorizer auth = authorizer.getIfAvailable();
+    if (auth == null) {
+      if (!unrestricted) {
+        // 默认安全:没有领取资格校验(如群成员校验)就不装配红包引擎,避免非群成员也能领。
+        throw new IllegalStateException(
+            "red packet claim requires a ClaimAuthorizer bean (e.g. group membership check); "
+                + "set payim.redpacket.unrestricted-claim=true only if anyone may claim");
+      }
+      auth = ClaimAuthorizer.ALLOW_ALL;
+    }
     return new RedPacketService(repo, ledger, stock, Clock.systemUTC())
+        .withClaimAuthorizer(auth)
         .withEventPublisher(events.getIfAvailable(() -> PayEventPublisher.NOOP));
   }
 

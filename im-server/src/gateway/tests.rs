@@ -619,3 +619,105 @@ async fn many_concurrent_connections() {
     drop(keep);
     wait_until(|| h.gw.registry().connection_count() == 0).await;
 }
+
+// ---------------------------------------------------------------- 安全回归(任务 3.3)
+
+#[tokio::test]
+async fn ping_flood_is_rate_limited_and_disconnected() {
+    let cfg = GatewayConfig {
+        rate_per_sec: 2,
+        rate_violation_limit: 5,
+        ..fast_cfg()
+    };
+    let h = start_with(cfg, None).await;
+    let mut ws = login(&h, 70, "d", "ios").await;
+    for i in 0..12u64 {
+        let _ = ws
+            .send(enc(Body::Ping(Ping { client_time_ms: 1 }), 500 + i))
+            .await;
+    }
+    assert_eq!(expect_close(&mut ws).await, Some(4008));
+    assert!(h.gw.metrics().rate_limited_total.get() >= 6);
+}
+
+async fn http_get(addr: SocketAddr, path: &str, auth: Option<&str>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let a = auth
+        .map(|t| format!("Authorization: {t}\r\n"))
+        .unwrap_or_default();
+    s.write_all(
+        format!("GET {path} HTTP/1.1\r\nHost: x\r\n{a}Connection: close\r\n\r\n").as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    out
+}
+
+#[tokio::test]
+async fn metrics_token_protects_metrics_endpoint() {
+    let mut v = JwtVerifier::new();
+    v.add_dev_hs256(SECRET);
+    let gw = Arc::new(Gateway::new(fast_cfg(), v).with_metrics_token(Some("s3cret-token".into())));
+    let app = crate::app().merge(gw.router());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    assert!(http_get(addr, "/metrics", None)
+        .await
+        .starts_with("HTTP/1.1 401"));
+    assert!(http_get(addr, "/metrics", Some("Bearer wrong"))
+        .await
+        .starts_with("HTTP/1.1 401"));
+    assert!(http_get(addr, "/metrics", Some("Basic s3cret-token"))
+        .await
+        .starts_with("HTTP/1.1 401"));
+    assert!(http_get(addr, "/metrics", Some("Bearer s3cret-token"))
+        .await
+        .starts_with("HTTP/1.1 200"));
+    // /health 不受影响。
+    assert!(http_get(addr, "/health", None)
+        .await
+        .starts_with("HTTP/1.1 200"));
+}
+
+#[tokio::test]
+async fn overlong_lifetime_token_is_rejected_at_gateway() {
+    let h = start().await;
+    let mut ws = connect(&h).await;
+    let forever = token_with(80, "d", now_s() + 10 * 365 * 86_400);
+    ws.send(auth_msg(forever, "d", "ios")).await.unwrap();
+    match next_frame(&mut ws).await.unwrap().body {
+        Some(Body::AuthResp(r)) => assert_eq!(r.code, ErrorCode::AuthFailed as i32),
+        other => panic!("expected AuthResp, got {other:?}"),
+    }
+    assert_eq!(expect_close(&mut ws).await, Some(4002));
+}
+
+#[tokio::test]
+async fn token_for_other_audience_or_stolen_device_is_rejected() {
+    let h = start().await;
+    // token 的 did 绑定设备:拿别的设备的 token 登录会 DeviceMismatch。
+    let mut ws = connect(&h).await;
+    ws.send(auth_msg(
+        token(81, "victim-device"),
+        "attacker-device",
+        "ios",
+    ))
+    .await
+    .unwrap();
+    match next_frame(&mut ws).await.unwrap().body {
+        Some(Body::AuthResp(r)) => assert_eq!(r.code, ErrorCode::AuthFailed as i32),
+        other => panic!("expected AuthResp, got {other:?}"),
+    }
+    assert!(!h.gw.registry().is_online(81));
+}

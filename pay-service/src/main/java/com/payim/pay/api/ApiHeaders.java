@@ -1,9 +1,8 @@
 package com.payim.pay.api;
 
-/** 公共请求头。X-User-Id 是鉴权模块(auth)落地前的占位:由网关校验 token 后注入。 */
+/** 公共请求头。用户身份只来自 {@code Authorization: Bearer <JWT>}(见 auth 包),不再接受客户端自报的 X-User-Id。 */
 public final class ApiHeaders {
   public static final String IDEMPOTENCY_KEY = "Idempotency-Key";
-  public static final String USER_ID = "X-User-Id";
 
   private ApiHeaders() {}
 }

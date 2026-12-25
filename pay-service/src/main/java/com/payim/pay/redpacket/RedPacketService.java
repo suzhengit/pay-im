@@ -19,6 +19,7 @@ public class RedPacketService {
   private final Clock clock;
   private final Random random;
   private PayEventPublisher events = PayEventPublisher.NOOP;
+  private ClaimAuthorizer authorizer = ClaimAuthorizer.ALLOW_ALL;
 
   public RedPacketService(
       RedPacketRepository repo, LedgerPort ledger, ClaimStock stock, Clock clock, Random random) {
@@ -39,6 +40,12 @@ public class RedPacketService {
    */
   public RedPacketService withEventPublisher(PayEventPublisher events) {
     this.events = events;
+    return this;
+  }
+
+  /** 设置领取资格校验(例如群成员校验)。默认不限制,生产装配必须显式提供。 */
+  public RedPacketService withClaimAuthorizer(ClaimAuthorizer authorizer) {
+    this.authorizer = java.util.Objects.requireNonNull(authorizer);
     return this;
   }
 
@@ -81,6 +88,11 @@ public class RedPacketService {
 
   /** 领取红包。同一用户重复调用返回首次金额(firstTime=false)。 */
   public ClaimResult claim(long packetId, long userId) {
+    // 先验资格再碰库存:非成员既不能领到钱,也不会占用/扰动 Redis 里的份额。
+    if (!authorizer.mayClaim(packetId, userId)) {
+      throw new RedPacketException(
+          RedPacketException.Code.FORBIDDEN, "not allowed to claim this red packet");
+    }
     ClaimStock.Outcome o = stock.tryClaim(packetId, userId);
     if (o.status() == ClaimStock.Status.MISSING) { // Redis 丢失或过期:以数据库重建后重试一次
       rebuildStock(packetId);

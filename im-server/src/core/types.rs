@@ -24,11 +24,13 @@ pub fn parse_conv_id(conv_id: &str) -> Option<ConvKind> {
     match (it.next()?, it.next(), it.next(), it.next()) {
         ("s", Some(a), Some(b), None) => {
             let (a, b): (Uid, Uid) = (a.parse().ok()?, b.parse().ok()?);
-            (a != 0 && a < b).then_some(ConvKind::Single(a, b))
+            // 必须是规范形式:拒绝 "s:01:2"、"s:+1:2" 这类能解析成同一对 uid 的变体,
+            // 否则同一会话可被伪造出无限多个 conv_id,在 user_conv 里制造垃圾行。
+            (a != 0 && a < b && conv_id == single_conv_id(a, b)).then_some(ConvKind::Single(a, b))
         }
         ("g", Some(g), None, None) => {
             let g: u64 = g.parse().ok()?;
-            (g != 0).then_some(ConvKind::Group(g))
+            (g != 0 && conv_id == group_conv_id(g)).then_some(ConvKind::Group(g))
         }
         _ => None,
     }
@@ -69,7 +71,10 @@ mod tests {
         assert_eq!(single_conv_id(9, 3), "s:3:9");
         assert_eq!(parse_conv_id("s:3:9"), Some(ConvKind::Single(3, 9)));
         assert_eq!(parse_conv_id("g:7"), Some(ConvKind::Group(7)));
-        for bad in ["s:9:3", "s:3:3", "s:0:3", "g:0", "x:1", "s:1", "g:1:2", ""] {
+        for bad in [
+            "s:9:3", "s:3:3", "s:0:3", "g:0", "x:1", "s:1", "g:1:2", "", "s:01:2", "s:+1:2",
+            "g:07", "g:+7",
+        ] {
             assert_eq!(parse_conv_id(bad), None, "{bad}");
         }
     }

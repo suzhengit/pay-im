@@ -2,8 +2,10 @@ package com.payim.pay.api;
 
 import com.payim.pay.account.ChannelOrder;
 import com.payim.pay.transfer.Transfer;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import java.time.Instant;
 
@@ -11,7 +13,12 @@ import java.time.Instant;
 public final class Dtos {
   private Dtos() {}
 
-  public record FundingRequest(@NotBlank String channel, @NotNull @Positive Long amount) {}
+  /** 单笔金额上限(分):1,000,000 元。限制爆仓/溢出/误操作的破坏面,真实风控限额另行配置。 */
+  public static final long MAX_AMOUNT_CENT = 100_000_000L;
+
+  public record FundingRequest(
+      @NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{1,32}") String channel,
+      @NotNull @Positive @Max(MAX_AMOUNT_CENT) Long amount) {}
 
   public record FundingResponse(
       long orderId, String channel, String channelTxn, String kind, long amount, String status) {
@@ -21,7 +28,9 @@ public final class Dtos {
     }
   }
 
-  public record TransferRequest(@NotNull Long toUserId, @NotNull @Positive Long amount) {}
+  /** 手续费不在请求里:由服务端按配置计算,请求体里多余的 fee 字段被忽略。 */
+  public record TransferRequest(
+      @NotNull @Positive Long toUserId, @NotNull @Positive @Max(MAX_AMOUNT_CENT) Long amount) {}
 
   public record RefundRequest(@NotBlank String reason) {}
 

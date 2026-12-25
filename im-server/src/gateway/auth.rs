@@ -72,14 +72,33 @@ struct KeyEntry {
     key: DecodingKey,
 }
 
-#[derive(Default)]
+/// access token 最长有效期(秒)。协议建议 ≤ 2h,这里给 24h 上限:签发方配置错误或密钥泄露时,
+/// 不会出现"永不过期"的令牌被长期接受。
+pub const DEFAULT_MAX_TOKEN_TTL_S: i64 = 24 * 3600;
+
 pub struct JwtVerifier {
     keys: Vec<KeyEntry>,
+    max_ttl_s: i64,
+}
+
+impl Default for JwtVerifier {
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            max_ttl_s: DEFAULT_MAX_TOKEN_TTL_S,
+        }
+    }
 }
 
 impl JwtVerifier {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 调整令牌最长有效期(`exp - now` 超过则拒绝)。
+    pub fn with_max_ttl_s(mut self, secs: i64) -> Self {
+        self.max_ttl_s = secs;
+        self
     }
 
     /// 加载 PEM 公钥。仅允许 RS256 / ES256。
@@ -131,6 +150,7 @@ impl JwtVerifier {
         v.set_audience(&[AUDIENCE]);
         v.set_required_spec_claims(&["exp", "aud", "sub"]);
         v.leeway = 5;
+        v.validate_nbf = true;
         let data = decode::<Claims>(token, &entry.key, &v).map_err(|e| match e.kind() {
             jsonwebtoken::errors::ErrorKind::ExpiredSignature => AuthError::Expired,
             _ => AuthError::Invalid,
@@ -148,6 +168,10 @@ impl JwtVerifier {
         let expire_at_ms = c.exp.saturating_mul(1000);
         if expire_at_ms <= now_ms {
             return Err(AuthError::Expired);
+        }
+        // 拒绝有效期异常长的令牌(防永不过期令牌)。
+        if expire_at_ms - now_ms > self.max_ttl_s.saturating_mul(1000) + 5_000 {
+            return Err(AuthError::Invalid);
         }
         Ok(Identity {
             uid,
@@ -235,6 +259,77 @@ pub(crate) mod tests {
         tampered.push(if ok.ends_with('A') { 'B' } else { 'A' });
         assert_eq!(
             v.verify(&tampered, "dev1", now * 1000),
+            Err(AuthError::Invalid)
+        );
+    }
+
+    #[test]
+    fn rejects_overlong_ttl_and_future_nbf() {
+        let v = verifier();
+        let now = now_s();
+        // 有效期 10 年的令牌:签名合法也不接受。
+        let forever = es256_token("42", "dev1", now + 10 * 365 * 86_400, AUDIENCE);
+        assert_eq!(
+            v.verify(&forever, "dev1", now * 1000),
+            Err(AuthError::Invalid)
+        );
+        // 刚好在上限内可以通过。
+        let ok = es256_token("42", "dev1", now + DEFAULT_MAX_TOKEN_TTL_S, AUDIENCE);
+        assert!(v.verify(&ok, "dev1", now * 1000).is_ok());
+        // nbf 在未来:拒绝。
+        let mut h = Header::new(Algorithm::ES256);
+        h.kid = Some("k1".into());
+        let nbf = encode(
+            &h,
+            &json!({"sub":"42","did":"dev1","exp": now+600,"nbf": now+300,"aud":AUDIENCE}),
+            &EncodingKey::from_ec_pem(EC_PRIV.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(v.verify(&nbf, "dev1", now * 1000), Err(AuthError::Invalid));
+    }
+
+    #[test]
+    fn alg_none_and_missing_exp_rejected() {
+        let v = verifier();
+        let now = now_s();
+        // alg=none 的无签名令牌。
+        let b64 = |s: &str| {
+            use std::fmt::Write as _;
+            // 手写 base64url(无填充),避免引入依赖。
+            const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            let b = s.as_bytes();
+            let mut out = String::new();
+            for c in b.chunks(3) {
+                let n = (u32::from(c[0]) << 16)
+                    | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+                    | u32::from(*c.get(2).unwrap_or(&0));
+                for i in 0..=c.len() {
+                    let _ = out.write_char(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+                }
+            }
+            out
+        };
+        let none = format!(
+            "{}.{}.",
+            b64(r#"{"alg":"none","typ":"JWT"}"#),
+            b64(&format!(
+                r#"{{"sub":"42","did":"dev1","exp":{},"aud":"{}"}}"#,
+                now + 600,
+                AUDIENCE
+            ))
+        );
+        assert_eq!(v.verify(&none, "dev1", now * 1000), Err(AuthError::Invalid));
+        // 缺 exp。
+        let mut h = Header::new(Algorithm::ES256);
+        h.kid = Some("k1".into());
+        let no_exp = encode(
+            &h,
+            &json!({"sub":"42","did":"dev1","aud":AUDIENCE}),
+            &EncodingKey::from_ec_pem(EC_PRIV.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            v.verify(&no_exp, "dev1", now * 1000),
             Err(AuthError::Invalid)
         );
     }

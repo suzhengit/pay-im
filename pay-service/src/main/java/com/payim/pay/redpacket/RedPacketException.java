@@ -10,7 +10,9 @@ public class RedPacketException extends RuntimeException {
     /** 已过期或不在 OPEN 状态。 */
     NOT_CLAIMABLE,
     INSUFFICIENT_FUNDS,
-    ILLEGAL_TRANSITION
+    ILLEGAL_TRANSITION,
+    /** 无权领取(例如不是红包所在群的成员)。 */
+    FORBIDDEN
   }
 
   private final Code code;

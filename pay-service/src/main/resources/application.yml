@@ -4,6 +4,9 @@ spring:
   jackson:
     deserialization:
       accept-float-as-int: false
+    mapper:
+      # 金额等字段不接受 "100" 这类字符串强转,减少类型混淆
+      allow-coercion-of-scalars: false
   datasource:
     # 默认内存 H2(PostgreSQL 模式),便于本机直接启动;生产用 prod profile 连 PostgreSQL
     url: jdbc:h2:mem:payim;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1
@@ -12,6 +15,19 @@ spring:
   flyway:
     locations: classpath:db/migration/common,classpath:db/migration/{vendor}
 payim:
+  channel:
+    # 模拟支付通道(凭空入账),仅开发使用;prod profile 关闭
+    simulated: true
+  auth:
+    # 验签配置见 AuthConfiguration;没有任何密钥时启动失败
+    public-key-file: ${PAY_JWT_PUBLIC_KEY_FILE:}
+    alg: ${PAY_JWT_ALG:ES256}
+    kid: ${PAY_JWT_KID:}
+    audience: ${PAY_JWT_AUDIENCE:payim-pay}
+    dev-hs256-secret: ${PAY_JWT_DEV_HS256_SECRET:}
+  internal:
+    # /internal/** 的服务间密钥;为空则内部接口全部拒绝
+    api-key: ${PAY_INTERNAL_KEY:}
   transfer:
     fee-bps: 0
     expire-hours: 24

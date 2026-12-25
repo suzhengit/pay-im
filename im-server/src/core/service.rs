@@ -25,6 +25,12 @@ use crate::proto::{
 
 const DAY_MS: i64 = 86_400_000;
 
+/// 单次 `SyncReq` 最多带的游标数。每个游标触发一次成员校验和一次存储查询,不设上限时
+/// 一个 64 KB 的帧可放大成数千次查询。
+pub const MAX_SYNC_CURSORS: usize = 200;
+/// 媒体 URL 最大长度。
+const MAX_MEDIA_URL_LEN: usize = 2048;
+
 #[derive(Debug, Clone)]
 pub struct CoreConfig {
     /// msg_id 节点号(0..1024)。
@@ -167,6 +173,7 @@ impl ImCore {
         let msg_type = MsgType::try_from(req.msg_type)
             .map_err(|_| CoreError::InvalidArgument("unknown msg_type".into()))?;
         check_content(msg_type, &content)?;
+        check_media_urls(&content)?;
         // 客户端不能冒充系统事件/系统消息。
         if matches!(
             msg_type,
@@ -330,6 +337,11 @@ impl ImCore {
             0 => self.cfg.default_sync_limit,
             n => n.min(self.cfg.max_sync_limit),
         };
+        if req.cursors.len() > MAX_SYNC_CURSORS {
+            return Err(CoreError::InvalidArgument(format!(
+                "too many cursors (max {MAX_SYNC_CURSORS})"
+            )));
+        }
         if req.cursors.is_empty() {
             return self.sync_unread(who, limit).await;
         }
@@ -500,6 +512,27 @@ fn ack_of(m: &Message, duplicated: bool) -> SendMsgAck {
         server_time_ms: m.server_time_ms,
         duplicated,
     }
+}
+
+/// 媒体消息的 URL 只允许 http(s),且长度有限。客户端会把它当链接/资源地址渲染,
+/// `javascript:`、`data:`、`file:` 等协议会变成存储型 XSS 或本地文件读取的入口。
+fn check_media_urls(c: &MsgContent) -> CoreResult<()> {
+    if let Some(Content::Media(m)) = c.content.as_ref() {
+        for u in [m.url.as_str(), m.thumb_url.as_str()] {
+            if u.is_empty() {
+                continue; // thumb_url 可选;url 非空已由 check_content 保证
+            }
+            let lower = u.to_ascii_lowercase();
+            let scheme_ok = lower.starts_with("https://") || lower.starts_with("http://");
+            if !scheme_ok
+                || u.len() > MAX_MEDIA_URL_LEN
+                || u.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+            {
+                return Err(CoreError::InvalidArgument("invalid media url".into()));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `msg_type` 必须与 `content` 分支一致(协议文档 §3.3)。

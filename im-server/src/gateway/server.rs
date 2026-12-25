@@ -82,6 +82,8 @@ pub struct Gateway {
     shutdown: tokio_util::sync::CancellationToken,
     next_conn_id: AtomicU64,
     open: AtomicUsize,
+    /// 非空时 `/metrics` 需要 `Authorization: Bearer <token>`。
+    metrics_token: Option<String>,
 }
 
 impl Gateway {
@@ -97,7 +99,14 @@ impl Gateway {
             shutdown: tokio_util::sync::CancellationToken::new(),
             next_conn_id: AtomicU64::new(1),
             open: AtomicUsize::new(0),
+            metrics_token: None,
         }
+    }
+
+    /// 给 `/metrics` 加 Bearer 令牌保护(在线人数、帧量等运营数据不应对公网匿名可读)。
+    pub fn with_metrics_token(mut self, token: Option<String>) -> Self {
+        self.metrics_token = token.filter(|t| !t.is_empty());
+        self
     }
 
     pub fn with_dispatcher(mut self, d: Arc<dyn Dispatcher>) -> Self {
@@ -171,7 +180,25 @@ impl MessageSink for Registry {
     }
 }
 
-async fn metrics_handler(State(gw): State<Arc<Gateway>>) -> Response {
+/// 常量时间比较,避免通过响应时间逐字节猜令牌。
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+async fn metrics_handler(State(gw): State<Arc<Gateway>>, headers: header::HeaderMap) -> Response {
+    if let Some(expect) = &gw.metrics_token {
+        let ok = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .is_some_and(|t| ct_eq(t.as_bytes(), expect.as_bytes()));
+        if !ok {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+    }
     (
         [(
             header::CONTENT_TYPE,
@@ -604,6 +631,14 @@ async fn serve_authed(
                     // 未知 oneof 分支:协议要求忽略并记日志。
                     None => tracing::debug!(conn_id, uid, "frame with unknown body ignored"),
                     Some(Body::Ping(p)) => {
+                        // Ping 同样计入限流桶:否则单连接可无限制地让服务端回 Pong 与写 socket。
+                        if !bucket.allow() {
+                            gw.metrics.rate_limited_total.inc();
+                            if bucket.violations > gw.cfg.rate_violation_limit {
+                                return spec(4008, "rate_limited");
+                            }
+                            continue;
+                        }
                         let pong = Frame { req_id: frame.req_id, body: Some(Body::Pong(Pong {
                             client_time_ms: p.client_time_ms, server_time_ms: now_ms() })) };
                         if !send_frame(gw, socket, &pong).await { return gone("io_error"); }

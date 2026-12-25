@@ -9,7 +9,9 @@ use jsonwebtoken::Algorithm;
 /// - `IM_JWT_PUBLIC_KEY_FILE`  JWT 公钥 PEM 路径(生产)
 /// - `IM_JWT_ALG`              `ES256`(默认)或 `RS256`
 /// - `IM_JWT_KID`              可选,与 token header 的 kid 匹配
-/// - `IM_JWT_DEV_HS256_SECRET` 仅开发/压测:HS256 共享密钥(生产禁用)
+/// - `IM_JWT_DEV_HS256_SECRET` 仅开发/压测:HS256 共享密钥(建议 ≥32 字节;`IM_ENV=production` 时拒绝启动)
+/// - `IM_ENV`                  `production` 时禁用 HS256 开发密钥
+/// - `IM_METRICS_TOKEN`        设置后 `/metrics` 需要 `Authorization: Bearer <token>`
 /// - `IM_MAX_CONNECTIONS`      单机连接上限,默认 120000
 /// - `IM_HEARTBEAT_INTERVAL_S` 心跳间隔,默认 25
 /// - `IM_LISTEN_BACKLOG`       listen backlog,默认 4096(受内核 somaxconn 限制)
@@ -35,6 +37,13 @@ fn build_verifier() -> JwtVerifier {
             .expect("invalid JWT public key");
     }
     if let Ok(secret) = std::env::var("IM_JWT_DEV_HS256_SECRET") {
+        assert!(
+            std::env::var("IM_ENV").as_deref() != Ok("production"),
+            "IM_JWT_DEV_HS256_SECRET must not be set when IM_ENV=production"
+        );
+        if secret.len() < 32 {
+            tracing::warn!("IM_JWT_DEV_HS256_SECRET is shorter than 32 bytes (dev only)");
+        }
         tracing::warn!(
             "IM_JWT_DEV_HS256_SECRET is set: HS256 dev tokens accepted. NEVER use in production"
         );
@@ -86,7 +95,10 @@ async fn main() -> std::io::Result<()> {
         )),
         ..defaults
     };
-    let gateway = Arc::new(Gateway::new(cfg, build_verifier()));
+    let gateway = Arc::new(
+        Gateway::new(cfg, build_verifier())
+            .with_metrics_token(std::env::var("IM_METRICS_TOKEN").ok()),
+    );
     let app = im_server::app().merge(gateway.router());
 
     tracing::info!(%addr, "im-server listening");

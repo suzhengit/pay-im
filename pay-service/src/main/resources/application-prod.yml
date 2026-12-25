@@ -6,3 +6,6 @@ spring:
   flyway:
     schemas: pay
     default-schema: pay
+payim:
+  channel:
+    simulated: false

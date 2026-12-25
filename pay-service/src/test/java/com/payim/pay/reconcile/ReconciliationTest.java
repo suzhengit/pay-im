@@ -40,6 +40,9 @@ import org.springframework.test.web.servlet.MockMvc;
     })
 @AutoConfigureMockMvc
 class ReconciliationTest {
+  /** 与 src/test/resources/application.properties 中的 payim.internal.api-key 一致。 */
+  static final String INTERNAL_KEY = "test-internal-key-1234567890";
+
   static final List<RedPacketFact> FACTS = new CopyOnWriteArrayList<>();
 
   @TestConfiguration
@@ -299,7 +302,10 @@ class ReconciliationTest {
     long acc = ledger.ensureUserAccount(funded(100));
     jdbc.update("UPDATE account SET balance = 150 WHERE id = ?", acc);
     String body =
-        mvc.perform(post("/internal/reconcile/run").param("bizDate", "2027-04-01"))
+        mvc.perform(
+                post("/internal/reconcile/run")
+                    .header("X-Internal-Key", INTERNAL_KEY)
+                    .param("bizDate", "2027-04-01"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("HAS_DIFF"))
             .andExpect(
@@ -311,18 +317,26 @@ class ReconciliationTest {
             .getContentAsString();
     assertThat(body).contains("\"expected\"");
     long batch = recon.findBatchId(LocalDate.of(2027, 4, 1)).orElseThrow();
-    mvc.perform(get("/internal/reconcile/batches/" + batch + "/report.csv"))
+    mvc.perform(
+            get("/internal/reconcile/batches/" + batch + "/report.csv")
+                .header("X-Internal-Key", INTERNAL_KEY))
         .andExpect(status().isOk())
         .andExpect(
             content()
                 .string(
                     org.hamcrest.Matchers.containsString(
                         "BALANCE_MISMATCH,account," + acc + ",100,150,50,OPEN")));
-    mvc.perform(get("/internal/reconcile/batches/" + batch + "/report.json"))
+    mvc.perform(
+            get("/internal/reconcile/batches/" + batch + "/report.json")
+                .header("X-Internal-Key", INTERNAL_KEY))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.diffCount").value(2));
-    mvc.perform(get("/internal/reconcile/batches/99999")).andExpect(status().isNotFound());
-    mvc.perform(post("/internal/reconcile/run").param("bizDate", "bad"))
+    mvc.perform(get("/internal/reconcile/batches/99999").header("X-Internal-Key", INTERNAL_KEY))
+        .andExpect(status().isNotFound());
+    mvc.perform(
+            post("/internal/reconcile/run")
+                .header("X-Internal-Key", INTERNAL_KEY)
+                .param("bizDate", "bad"))
         .andExpect(status().is4xxClientError());
     assertThat(new ArrayList<>(FACTS)).isEmpty();
   }

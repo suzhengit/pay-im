@@ -22,6 +22,9 @@ import java.util.Random;
 public final class AmountSplitter {
   public static final int MAX_COUNT = 200;
 
+  /** 单个红包总额上限(分)。同时保证下面 2 * remaining 不会 long 溢出。 */
+  public static final long MAX_TOTAL = 1_000_000_000_000L;
+
   private AmountSplitter() {}
 
   public static long[] splitRandom(long total, int count, Random random) {
@@ -59,6 +62,10 @@ public final class AmountSplitter {
     if (count < 1 || count > MAX_COUNT) {
       throw new RedPacketException(
           RedPacketException.Code.INVALID_ARGUMENT, "count must be in [1," + MAX_COUNT + "]");
+    }
+    if (total > MAX_TOTAL) {
+      throw new RedPacketException(
+          RedPacketException.Code.INVALID_ARGUMENT, "total must be <= " + MAX_TOTAL);
     }
     if (total < count) {
       throw new RedPacketException(

@@ -3,6 +3,7 @@ package com.payim.pay.api;
 import static com.payim.pay.account.TestSupport.newUser;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.payim.pay.auth.TestTokens;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -27,7 +28,7 @@ class PayApiTest {
       String path, long user, String key, String json) {
     HttpHeaders h = new HttpHeaders();
     h.setContentType(MediaType.APPLICATION_JSON);
-    h.set(ApiHeaders.USER_ID, String.valueOf(user));
+    h.setBearerAuth(TestTokens.userToken(user));
     if (key != null) {
       h.set(ApiHeaders.IDEMPOTENCY_KEY, key);
     }
@@ -38,7 +39,7 @@ class PayApiTest {
 
   private long balance(long user) {
     HttpHeaders h = new HttpHeaders();
-    h.set(ApiHeaders.USER_ID, String.valueOf(user));
+    h.setBearerAuth(TestTokens.userToken(user));
     var r = rest.exchange(BASE + "/balance", HttpMethod.GET, new HttpEntity<>(h), Map.class);
     return ((Number) r.getBody().get("balance")).longValue();
   }

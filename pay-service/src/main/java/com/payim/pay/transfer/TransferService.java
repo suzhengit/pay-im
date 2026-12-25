@@ -58,6 +58,10 @@ public class TransferService {
     this.insertIgnore = insertIgnore;
     this.ledger = ledger;
     this.clock = clock;
+    if (feeBps < 0 || feeBps > 10_000) {
+      // 配置错误(负费率会让分录不平或反向补贴)在启动时失败,而不是运行时记错账。
+      throw new IllegalArgumentException("payim.transfer.fee-bps must be in [0, 10000]");
+    }
     this.feeBps = feeBps;
     this.expireAfter = Duration.ofHours(expireHours);
   }
