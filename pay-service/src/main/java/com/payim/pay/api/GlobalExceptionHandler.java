@@ -4,6 +4,7 @@ import com.payim.pay.account.IdempotencyConflictException;
 import com.payim.pay.account.InsufficientBalanceException;
 import com.payim.pay.account.InvalidAmountException;
 import com.payim.pay.account.LedgerException;
+import com.payim.pay.binding.OrderBindingException;
 import com.payim.pay.redpacket.RedPacketException;
 import com.payim.pay.transfer.TransferException;
 import org.springframework.http.HttpStatus;
@@ -28,6 +29,11 @@ public class GlobalExceptionHandler {
           default -> HttpStatus.SERVICE_UNAVAILABLE;
         };
     return ResponseEntity.status(s).body(new ApiError(e.code(), e.getMessage()));
+  }
+
+  @ExceptionHandler(OrderBindingException.class)
+  ResponseEntity<ApiError> orderBinding(OrderBindingException e) {
+    return ResponseEntity.status(e.status()).body(new ApiError(e.code(), e.getMessage()));
   }
 
   @ExceptionHandler(TransferException.class)

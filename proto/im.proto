@@ -144,20 +144,23 @@ message SystemContent {
 
 // 红包消息。资金已由 Java 支付层冻结后才允许发送, 此消息只携带展示信息与支付单引用。
 message RedPacketContent {
+  // 取值与 pay-service 的 RedPacketKind 一致(映射表见 docs/internal-api.md §2.3)。
+  // 数值沿用旧版(1=普通,2=拼手气),只是改名,线上二进制格式不变。
   enum Kind {
     KIND_UNSPECIFIED = 0;
-    NORMAL = 1;   // 普通红包(群内固定金额/个人)
-    LUCKY = 2;    // 拼手气
-    EXCLUSIVE = 3; // 专属红包
+    FIXED = 1;    // 普通红包:每份等额(旧名 NORMAL)
+    RANDOM = 2;   // 拼手气红包(旧名 LUCKY)
+    reserved 3;   // 旧名 EXCLUSIVE:专属红包,pay-service 不支持,编号不得复用
+    reserved "EXCLUSIVE";
   }
   string red_packet_id = 1;   // 支付层生成的红包 ID
-  string pay_order_no = 2;    // 支付单号, IM 层据此向支付层校验
+  string pay_order_no = 2;    // 支付单号(红包 RP<id>,转账 TF<id>),IM 层据此向支付层校验并绑定
   Kind kind = 3;
   string greeting = 4;        // 祝福语
   uint32 total_count = 5;
   int64 total_amount_cent = 6; // 分
   string currency = 7;         // CNY
-  uint64 exclusive_uid = 8;    // 专属红包接收者
+  uint64 exclusive_uid = 8;    // 已弃用:专属红包未实现,必须为 0,非 0 被支付层按 PAY_ORDER_MISMATCH 拒绝
   int64 expire_at_ms = 9;
 }
 

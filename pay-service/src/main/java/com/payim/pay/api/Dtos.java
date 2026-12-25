@@ -1,6 +1,7 @@
 package com.payim.pay.api;
 
 import com.payim.pay.account.ChannelOrder;
+import com.payim.pay.binding.OrderNos;
 import com.payim.pay.redpacket.RedPacketKind;
 import com.payim.pay.redpacket.RedPacketRepository.ClaimRecord;
 import com.payim.pay.redpacket.RedPacketService.ClaimResult;
@@ -52,7 +53,8 @@ public final class Dtos {
       long fee,
       String status,
       String refundReason,
-      Instant expireAt) {
+      Instant expireAt,
+      String payOrderNo) {
     static TransferResponse of(Transfer t) {
       return new TransferResponse(
           t.id(),
@@ -62,7 +64,8 @@ public final class Dtos {
           t.fee(),
           t.status().name(),
           t.refundReason() == null ? null : t.refundReason().name(),
-          t.expireAt());
+          t.expireAt(),
+          OrderNos.transfer(t.id()));
     }
   }
 
@@ -88,7 +91,8 @@ public final class Dtos {
       int remainingCount,
       String status,
       Instant expireAt,
-      Long myAmount) {
+      Long myAmount,
+      String payOrderNo) {
     static RedPacketResponse of(RedPacketView v, Long myAmount) {
       return new RedPacketResponse(
           v.id(),
@@ -101,7 +105,8 @@ public final class Dtos {
           v.remainingCount(),
           v.status().name(),
           v.expireAt(),
-          myAmount);
+          myAmount,
+          OrderNos.redPacket(v.id()));
     }
   }
 

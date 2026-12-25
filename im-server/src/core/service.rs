@@ -91,6 +91,7 @@ pub trait PayOrderVerifier: Send + Sync {
         &self,
         sender_uid: Uid,
         msg_id: u64,
+        conv_id: &str,
         msg_type: MsgType,
         content: &MsgContent,
     ) -> CoreResult<()>;
@@ -229,7 +230,7 @@ impl ImCore {
             let v = self.verifier.as_ref().ok_or_else(|| {
                 CoreError::PayOrderInvalid("payment verifier not configured".into())
             })?;
-            v.verify_and_bind(who.uid, msg_id, msg_type, &content)
+            v.verify_and_bind(who.uid, msg_id, &conv_id, msg_type, &content)
                 .await?;
         }
 

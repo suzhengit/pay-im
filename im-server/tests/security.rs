@@ -366,6 +366,7 @@ impl PayOrderVerifier for RecordingVerifier {
         &self,
         sender_uid: Uid,
         _msg_id: u64,
+        _conv_id: &str,
         msg_type: MsgType,
         _content: &MsgContent,
     ) -> CoreResult<()> {

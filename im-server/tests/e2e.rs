@@ -595,14 +595,23 @@ async fn fake_bind(
         p.bad_key.fetch_add(1, Ordering::SeqCst);
         return (StatusCode::FORBIDDEN, Json(json!({"code": "FORBIDDEN"})));
     }
-    p.calls.lock().unwrap().push((no.clone(), body));
+    p.calls.lock().unwrap().push((no.clone(), body.clone()));
     let forced = p.forced.lock().unwrap().get(&no).copied();
     match forced {
         Some((status, code)) => (
             StatusCode::from_u16(status).unwrap(),
             Json(json!({"code": code, "message": "forced"})),
         ),
-        None => (StatusCode::OK, Json(json!({"status": "BOUND"}))),
+        None => (
+            StatusCode::OK,
+            Json(json!({
+                "order_no": no,
+                "msg_type": body["msg_type"],
+                "biz_id": body["biz_id"],
+                "msg_id": body["msg_id"],
+                "status": "BOUND",
+            })),
+        ),
     }
 }
 
@@ -627,7 +636,7 @@ fn red_packet(cid: &str, to: u64, order: &str, amount: i64) -> SendMsgReq {
             content: Some(Content::RedPacket(RedPacketContent {
                 red_packet_id: "rp_1".into(),
                 pay_order_no: order.into(),
-                kind: Kind::Lucky as i32,
+                kind: Kind::Random as i32,
                 greeting: "gong xi".into(),
                 total_count: 3,
                 total_amount_cent: amount,
@@ -670,7 +679,8 @@ async fn red_packet_is_bound_to_pay_order_then_delivered_exactly_once() {
         assert_eq!(body["msg_id"].as_u64().unwrap(), ack.msg_id);
         assert_eq!(body["msg_type"], "RED_PACKET");
         assert_eq!(body["biz_id"], "rp_1");
-        assert_eq!(body["kind"], "LUCKY");
+        assert_eq!(body["kind"], "RANDOM");
+        assert_eq!(body["conv_id"], "s:1:2");
         assert_eq!(body["total_count"], 3);
         assert_eq!(body["total_amount_cent"], 5000);
         assert_eq!(body["currency"], "CNY");

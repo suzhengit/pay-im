@@ -25,20 +25,29 @@ pub const INTERNAL_KEY_HEADER: &str = "X-Internal-Key";
 pub struct BindRequest {
     pub sender_uid: Uid,
     pub msg_id: u64,
+    /// 消息所在会话(`g:<id>` / `s:<小uid>:<大uid>`),支付层据此确认红包/转账发在对的会话里。
+    pub conv_id: String,
     /// `RED_PACKET` 或 `TRANSFER`。
     pub msg_type: &'static str,
     /// 红包 id / 转账 id。
     pub biz_id: String,
-    /// 仅红包:`NORMAL` / `LUCKY` / `EXCLUSIVE`。
+    /// 仅红包:`FIXED`(普通)/ `RANDOM`(拼手气),取值与 pay-service 的 `RedPacketKind` 一致。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<&'static str>,
     /// 红包个数;转账为 1。
     pub total_count: u32,
     pub total_amount_cent: i64,
     pub currency: String,
-    /// 转账收款人 / 专属红包接收者,无则 0。
+    /// 转账收款人;红包必须为 0(专属红包未实现)。
     pub to_uid: Uid,
     pub expire_at_ms: i64,
+}
+
+/// pay-service 绑定成功的响应(docs/internal-api.md §2.1)。
+#[derive(Debug, Deserialize)]
+struct BindOk {
+    msg_id: u64,
+    status: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,15 +100,15 @@ impl HttpPayVerifier {
     pub fn build_request(
         sender_uid: Uid,
         msg_id: u64,
+        conv_id: &str,
         msg_type: MsgType,
         content: &MsgContent,
     ) -> CoreResult<(String, BindRequest)> {
         match (msg_type, content.content.as_ref()) {
             (MsgType::RedPacket, Some(Content::RedPacket(rp))) => {
                 let kind = match Kind::try_from(rp.kind) {
-                    Ok(Kind::Normal) => "NORMAL",
-                    Ok(Kind::Lucky) => "LUCKY",
-                    Ok(Kind::Exclusive) => "EXCLUSIVE",
+                    Ok(Kind::Fixed) => "FIXED",
+                    Ok(Kind::Random) => "RANDOM",
                     _ => {
                         return Err(CoreError::PayOrderMismatch(
                             "unknown red packet kind".into(),
@@ -111,6 +120,7 @@ impl HttpPayVerifier {
                     BindRequest {
                         sender_uid,
                         msg_id,
+                        conv_id: conv_id.to_string(),
                         msg_type: "RED_PACKET",
                         biz_id: rp.red_packet_id.clone(),
                         kind: Some(kind),
@@ -127,6 +137,7 @@ impl HttpPayVerifier {
                 BindRequest {
                     sender_uid,
                     msg_id,
+                    conv_id: conv_id.to_string(),
                     msg_type: "TRANSFER",
                     biz_id: t.transfer_id.clone(),
                     kind: None,
@@ -150,10 +161,11 @@ impl PayOrderVerifier for HttpPayVerifier {
         &self,
         sender_uid: Uid,
         msg_id: u64,
+        conv_id: &str,
         msg_type: MsgType,
         content: &MsgContent,
     ) -> CoreResult<()> {
-        let (order_no, body) = Self::build_request(sender_uid, msg_id, msg_type, content)?;
+        let (order_no, body) = Self::build_request(sender_uid, msg_id, conv_id, msg_type, content)?;
         if !valid_order_no(&order_no) {
             return Err(CoreError::PayOrderInvalid("malformed pay_order_no".into()));
         }
@@ -177,7 +189,20 @@ impl PayOrderVerifier for HttpPayVerifier {
             })?;
         let status = resp.status();
         if status.is_success() {
-            return Ok(());
+            // 2xx 必须是约定的响应体:msg_id 与本次一致,状态为 BOUND / ALREADY_BOUND。
+            // 其他内容说明对端不是预期的 pay-service,当作内部错误(消息未发出,可安全重试)。
+            return match resp.json::<BindOk>().await {
+                Ok(ok)
+                    if ok.msg_id == msg_id
+                        && matches!(ok.status.as_str(), "BOUND" | "ALREADY_BOUND") =>
+                {
+                    Ok(())
+                }
+                _ => {
+                    tracing::error!("unrecognized pay-service bind response");
+                    Err(CoreError::Internal("pay service response invalid".into()))
+                }
+            };
         }
         let err: ErrBody = resp.json().await.unwrap_or(ErrBody {
             code: String::new(),
@@ -220,18 +245,24 @@ mod tests {
             content: Some(Content::RedPacket(RedPacketContent {
                 red_packet_id: "rp".into(),
                 pay_order_no: "po".into(),
-                kind: Kind::Exclusive as i32,
+                kind: Kind::Random as i32,
                 total_count: 1,
                 total_amount_cent: 88,
                 currency: "CNY".into(),
-                exclusive_uid: 7,
                 ..Default::default()
             })),
         };
-        let (no, r) = HttpPayVerifier::build_request(1, 9, MsgType::RedPacket, &rp).unwrap();
+        let (no, r) =
+            HttpPayVerifier::build_request(1, 9, "s:1:2", MsgType::RedPacket, &rp).unwrap();
         assert_eq!(
-            (no.as_str(), r.kind, r.to_uid, r.msg_type),
-            ("po", Some("EXCLUSIVE"), 7, "RED_PACKET")
+            (
+                no.as_str(),
+                r.kind,
+                r.to_uid,
+                r.msg_type,
+                r.conv_id.as_str()
+            ),
+            ("po", Some("RANDOM"), 0, "RED_PACKET", "s:1:2")
         );
 
         let tf = MsgContent {
@@ -242,7 +273,8 @@ mod tests {
                 ..Default::default()
             })),
         };
-        let (no, r) = HttpPayVerifier::build_request(1, 9, MsgType::Transfer, &tf).unwrap();
+        let (no, r) =
+            HttpPayVerifier::build_request(1, 9, "s:1:2", MsgType::Transfer, &tf).unwrap();
         assert_eq!(
             (no.as_str(), r.total_count, r.total_amount_cent, r.kind),
             ("pt", 1, 5, None)
@@ -252,14 +284,14 @@ mod tests {
         let text = MsgContent {
             content: Some(Content::Text(TextContent::default())),
         };
-        assert!(HttpPayVerifier::build_request(1, 9, MsgType::RedPacket, &text).is_err());
-        assert!(HttpPayVerifier::build_request(1, 9, MsgType::Transfer, &rp).is_err());
+        assert!(HttpPayVerifier::build_request(1, 9, "s:1:2", MsgType::RedPacket, &text).is_err());
+        assert!(HttpPayVerifier::build_request(1, 9, "s:1:2", MsgType::Transfer, &rp).is_err());
         let mut bad_kind = rp.clone();
         if let Some(Content::RedPacket(x)) = bad_kind.content.as_mut() {
             x.kind = 0;
         }
         assert!(matches!(
-            HttpPayVerifier::build_request(1, 9, MsgType::RedPacket, &bad_kind),
+            HttpPayVerifier::build_request(1, 9, "s:1:2", MsgType::RedPacket, &bad_kind),
             Err(CoreError::PayOrderMismatch(_))
         ));
     }

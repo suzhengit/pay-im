@@ -89,9 +89,17 @@ IM 层(Rust)与客户端通过 WebSocket 二进制帧通信,载荷为 `proto/im.
 **核心原则:资金动作只在 Java 支付层发生,IM 层只做消息搬运与事件展示;金额与状态以支付层为准。**
 
 ### 8.1 发红包流程
-1. 客户端调用 Java 支付 HTTP 接口创建红包,支付层完成扣款/冻结,返回 `red_packet_id`、`pay_order_no`(状态=已支付待发送)。
+1. 客户端调用 Java 支付 HTTP 接口创建红包,支付层完成扣款/冻结,返回 `id`(即消息里的 `red_packet_id`,十进制字符串)和 `payOrderNo`(即消息里的 `pay_order_no`,格式 `RP<id>`;转账为 `TF<id>`)。红包创建成功即为 `OPEN`(已支付待发送)。
 2. 客户端通过 WS 发送 `SendMsgReq{msg_type=RED_PACKET, content.red_packet}`。
-3. IM 层收到后**同步调用支付层校验接口**:该 `pay_order_no` 存在、属于该 sender、状态=已支付、未被绑定过消息、金额/个数/类型与消息内容一致。通过后由支付层原子地标记"已绑定消息(绑定 msg_id)",IM 层才分配 seq 并投递。校验失败返回 `PAY_ORDER_INVALID`/`PAY_ORDER_MISMATCH`。
+3. IM 层收到后**同步调用支付层校验接口** `POST /internal/v1/orders/{pay_order_no}/bind`(契约见 `docs/internal-api.md` §2):该 `pay_order_no` 存在、属于该 sender、状态可用(红包 `OPEN`、转账 `PENDING_CONFIRM`,未过期)、未被绑定过别的消息、金额/个数/类型/会话与消息内容一致。通过后由支付层原子地写入绑定(`pay_order_no` 与 `msg_id` 唯一),IM 层才分配 seq 并投递。同一 `msg_id` 重复绑定幂等成功。校验失败返回 `PAY_ORDER_INVALID`(订单不存在/不属于你/状态不可用/已绑定别的消息)或 `PAY_ORDER_MISMATCH`(内容与订单不一致)。
+
+**红包类型取值**(`RedPacketContent.kind`,与 pay-service 一致,完整映射表见 `docs/internal-api.md` §2.3):
+
+| 含义 | proto `Kind` | pay-service `kind` |
+|---|---|---|
+| 普通红包(每份等额) | `FIXED` = 1(旧名 `NORMAL`) | `FIXED` |
+| 拼手气红包 | `RANDOM` = 2(旧名 `LUCKY`) | `RANDOM` |
+| 专属红包 | 未实现:编号 3 与名字 `EXCLUSIVE` 已 `reserved`,`exclusive_uid` 必须为 0 | 不支持 |
 4. 发送失败/超时未发出:支付层定时任务对"已支付但未绑定消息"的订单超时(如 10 分钟)后自动退款。
 5. 客户端 UI 上展示的金额以消息内容为准,但领取时一律走 Java 支付 HTTP 接口(不走 WS),避免在 IM 通道里做资金操作。
 
