@@ -1,0 +1,323 @@
+syntax = "proto3";
+
+package payim.v1;
+
+option java_package = "com.payim.proto";
+option java_multiple_files = true;
+
+// ===================== 通用枚举 =====================
+
+enum ChatType {
+  CHAT_TYPE_UNSPECIFIED = 0;
+  SINGLE = 1;  // 单聊
+  GROUP = 2;   // 群聊
+}
+
+enum MsgType {
+  MSG_TYPE_UNSPECIFIED = 0;
+  TEXT = 1;
+  IMAGE = 2;
+  VOICE = 3;
+  VIDEO = 4;
+  FILE = 5;
+  SYSTEM = 6;           // 系统通知(入群、撤回提示等)
+  RED_PACKET = 20;      // 红包
+  TRANSFER = 21;        // 转账
+  RED_PACKET_EVENT = 22; // 红包被领取/过期/退回等状态事件
+  TRANSFER_EVENT = 23;   // 转账被收款/过期/退回等状态事件
+}
+
+enum ErrorCode {
+  OK = 0;
+  AUTH_FAILED = 1001;
+  TOKEN_EXPIRED = 1002;
+  KICKED = 1003;            // 被其他端踢下线
+  RATE_LIMITED = 2001;
+  INVALID_ARGUMENT = 2002;
+  NOT_IN_CONVERSATION = 2003;
+  USER_BLOCKED = 2004;
+  RECALL_TIMEOUT = 3001;
+  RECALL_FORBIDDEN = 3002;
+  MSG_NOT_FOUND = 3003;
+  PAY_ORDER_INVALID = 4001; // 支付单不存在/未支付/已被使用
+  PAY_ORDER_MISMATCH = 4002;
+  INTERNAL = 5000;
+}
+
+// ===================== 信封 =====================
+
+// 所有 WebSocket 二进制帧的外层结构。
+message Frame {
+  // 客户端请求序号, 连接内单调递增, 服务端在对应 Ack/Response 中原样回传。
+  uint64 req_id = 1;
+  oneof body {
+    AuthReq auth_req = 10;
+    AuthResp auth_resp = 11;
+    Ping ping = 12;
+    Pong pong = 13;
+
+    SendMsgReq send_msg_req = 20;
+    SendMsgAck send_msg_ack = 21;
+    PushMsg push_msg = 22;       // 服务端推送新消息
+    PushAck push_ack = 23;       // 客户端确认收到推送
+
+    SyncReq sync_req = 30;       // 拉取离线/漏洞消息
+    SyncResp sync_resp = 31;
+    SeqNotify seq_notify = 32;   // 服务端通知会话有新 seq(轻量, 用于触发 sync)
+
+    ReadReceiptReq read_req = 40;
+    ReadReceiptAck read_ack = 41;
+    ReadReceiptPush read_push = 42;
+
+    RecallReq recall_req = 50;
+    RecallAck recall_ack = 51;
+    RecallPush recall_push = 52;
+
+    Kick kick = 60;
+    ErrorResp error = 99;
+  }
+}
+
+message ErrorResp {
+  ErrorCode code = 1;
+  string message = 2;
+}
+
+// ===================== 鉴权 / 心跳 =====================
+
+message AuthReq {
+  string token = 1;          // JWT (RS256/ES256), 由 Java 账号服务签发
+  string device_id = 2;      // 客户端生成并持久化的设备唯一 ID
+  string platform = 3;       // ios / android / web / pc
+  string app_version = 4;
+  // 重连时携带, 服务端可据此校验是否需要全量 sync
+  map<string, uint64> last_seq = 5;  // conv_id -> 本地已收到的最大 seq
+}
+
+message AuthResp {
+  ErrorCode code = 1;
+  string message = 2;
+  uint64 uid = 3;
+  int64 server_time_ms = 4;
+  uint32 heartbeat_interval_s = 5;   // 推荐心跳间隔
+  string session_id = 6;
+  int64 token_expire_at_ms = 7;      // 临近过期时客户端应通过 HTTP 刷新 token 并重新 AuthReq
+}
+
+message Ping {
+  int64 client_time_ms = 1;
+}
+
+message Pong {
+  int64 client_time_ms = 1;  // 原样回传, 用于计算 RTT
+  int64 server_time_ms = 2;
+}
+
+message Kick {
+  ErrorCode code = 1;
+  string reason = 2;
+}
+
+// ===================== 消息体 =====================
+
+message TextContent {
+  string text = 1;
+  repeated uint64 at_uids = 2;   // 群聊 @ 列表, 0 表示 @所有人
+}
+
+message MediaContent {
+  string url = 1;
+  string mime = 2;
+  uint64 size = 3;
+  uint32 width = 4;
+  uint32 height = 5;
+  uint32 duration_ms = 6;
+  string thumb_url = 7;
+  string sha256 = 8;
+  string file_name = 9;
+}
+
+message SystemContent {
+  string template = 1;
+  map<string, string> args = 2;
+}
+
+// 红包消息。资金已由 Java 支付层冻结后才允许发送, 此消息只携带展示信息与支付单引用。
+message RedPacketContent {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    NORMAL = 1;   // 普通红包(群内固定金额/个人)
+    LUCKY = 2;    // 拼手气
+    EXCLUSIVE = 3; // 专属红包
+  }
+  string red_packet_id = 1;   // 支付层生成的红包 ID
+  string pay_order_no = 2;    // 支付单号, IM 层据此向支付层校验
+  Kind kind = 3;
+  string greeting = 4;        // 祝福语
+  uint32 total_count = 5;
+  int64 total_amount_cent = 6; // 分
+  string currency = 7;         // CNY
+  uint64 exclusive_uid = 8;    // 专属红包接收者
+  int64 expire_at_ms = 9;
+}
+
+message TransferContent {
+  string transfer_id = 1;
+  string pay_order_no = 2;
+  int64 amount_cent = 3;
+  string currency = 4;
+  string remark = 5;
+  uint64 to_uid = 6;
+  int64 expire_at_ms = 7;
+}
+
+// 红包/转账状态变更事件。由支付层通过 MQ 通知 IM 层后, 以系统身份(sender_uid=0)写入会话。
+message PayEventContent {
+  enum Event {
+    EVENT_UNSPECIFIED = 0;
+    CLAIMED = 1;     // 被领取/被收款
+    FINISHED = 2;    // 红包领完
+    EXPIRED = 3;     // 过期
+    REFUNDED = 4;    // 退回
+    REJECTED = 5;    // 转账被拒收
+  }
+  string biz_id = 1;          // red_packet_id 或 transfer_id
+  Event event = 2;
+  uint64 actor_uid = 3;       // 领取人/收款人
+  int64 amount_cent = 4;      // 本次金额(领取金额/退回金额), 无则 0
+  string ref_msg_id = 5;      // 原红包/转账消息的 msg_id
+  int64 event_time_ms = 6;
+}
+
+message MsgContent {
+  oneof content {
+    TextContent text = 1;
+    MediaContent media = 2;      // IMAGE/VOICE/VIDEO/FILE
+    SystemContent system = 3;
+    RedPacketContent red_packet = 4;
+    TransferContent transfer = 5;
+    PayEventContent pay_event = 6;
+  }
+}
+
+// 服务端持久化/下发的完整消息。
+message Message {
+  uint64 msg_id = 1;          // 服务端生成的全局唯一 ID(雪花变体), 趋势递增
+  string client_msg_id = 2;   // 客户端生成 UUID, 发送端幂等键
+  string conv_id = 3;         // 会话 ID, 见文档
+  ChatType chat_type = 4;
+  uint64 seq = 5;             // 会话内严格连续递增序号, 服务端分配
+  uint64 sender_uid = 6;      // 系统消息为 0
+  uint64 to_uid = 7;          // 单聊接收者
+  uint64 group_id = 8;        // 群聊群 ID
+  MsgType msg_type = 9;
+  MsgContent content = 10;
+  int64 server_time_ms = 11;
+  bool recalled = 12;         // 已撤回: 内容被清空, 保留占位
+  uint64 reply_to_msg_id = 13;
+}
+
+// ===================== 发送 / 推送 =====================
+
+message SendMsgReq {
+  string client_msg_id = 1;   // 必填, UUID, 去重键
+  ChatType chat_type = 2;
+  uint64 to_uid = 3;
+  uint64 group_id = 4;
+  MsgType msg_type = 5;
+  MsgContent content = 6;
+  uint64 reply_to_msg_id = 7;
+}
+
+message SendMsgAck {
+  ErrorCode code = 1;
+  string message = 2;
+  string client_msg_id = 3;
+  uint64 msg_id = 4;
+  string conv_id = 5;
+  uint64 seq = 6;
+  int64 server_time_ms = 7;
+  bool duplicated = 8;        // 命中去重, 返回的是首次结果
+}
+
+message PushMsg {
+  Message msg = 1;
+}
+
+// 客户端确认已收到并落库(至少一次投递的确认)。
+message PushAck {
+  string conv_id = 1;
+  uint64 seq = 2;             // 累计确认: 该会话 <= seq 的消息均已收到
+}
+
+// ===================== 离线 / 同步 =====================
+
+message SyncReq {
+  message ConvCursor {
+    string conv_id = 1;
+    uint64 local_seq = 2;     // 本地该会话最大连续 seq
+  }
+  // 为空表示只询问有更新的会话列表(见 SyncResp.convs 与 has_more)
+  repeated ConvCursor cursors = 1;
+  uint32 limit_per_conv = 2;  // 默认 100, 最大 500
+}
+
+message SyncResp {
+  message ConvMessages {
+    string conv_id = 1;
+    repeated Message msgs = 2;   // 按 seq 升序
+    uint64 max_seq = 3;          // 服务端该会话当前最大 seq
+    bool has_more = 4;           // 还有更多, 客户端以最后 seq 继续拉
+    bool gap_reset = 5;          // 本地游标落后超过保留期, 需清空本地该会话再从 msgs 开始
+  }
+  repeated ConvMessages convs = 1;
+  bool has_more_convs = 2;
+}
+
+// 轻量通知: 会话有新消息(用于多端/弱网下提示客户端拉取)。
+message SeqNotify {
+  string conv_id = 1;
+  uint64 max_seq = 2;
+}
+
+// ===================== 已读回执 =====================
+
+message ReadReceiptReq {
+  string conv_id = 1;
+  uint64 read_seq = 2;        // 已读到该会话的 seq (累计)
+}
+
+message ReadReceiptAck {
+  ErrorCode code = 1;
+  string conv_id = 2;
+  uint64 read_seq = 3;
+}
+
+// 推送给其他端(同账号多端同步未读数)以及单聊对端(展示已读)。
+message ReadReceiptPush {
+  string conv_id = 1;
+  uint64 reader_uid = 2;
+  uint64 read_seq = 3;
+  int64 read_time_ms = 4;
+}
+
+// ===================== 撤回 =====================
+
+message RecallReq {
+  string conv_id = 1;
+  uint64 msg_id = 2;
+}
+
+message RecallAck {
+  ErrorCode code = 1;
+  string message = 2;
+  uint64 msg_id = 3;
+}
+
+message RecallPush {
+  string conv_id = 1;
+  uint64 msg_id = 2;
+  uint64 seq = 3;             // 被撤回消息的原 seq
+  uint64 operator_uid = 4;    // 操作者(本人或群管理员)
+  int64 recall_time_ms = 5;
+}
