@@ -1,7 +1,9 @@
 package com.payim.pay.redpacket;
 
+import com.payim.pay.outbox.PayEventPublisher;
 import java.time.Clock;
 import java.time.Duration;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -26,8 +28,13 @@ public class RedPacketConfiguration {
 
   @Bean
   @ConditionalOnBean({RedPacketRepository.class, LedgerPort.class, ClaimStock.class})
-  RedPacketService redPacketService(RedPacketRepository repo, LedgerPort ledger, ClaimStock stock) {
-    return new RedPacketService(repo, ledger, stock, Clock.systemUTC());
+  RedPacketService redPacketService(
+      RedPacketRepository repo,
+      LedgerPort ledger,
+      ClaimStock stock,
+      ObjectProvider<PayEventPublisher> events) {
+    return new RedPacketService(repo, ledger, stock, Clock.systemUTC())
+        .withEventPublisher(events.getIfAvailable(() -> PayEventPublisher.NOOP));
   }
 
   @Bean

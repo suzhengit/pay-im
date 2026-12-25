@@ -13,6 +13,7 @@ pub mod clock;
 pub mod error;
 pub mod memory;
 pub mod msg_id;
+pub mod payment_events;
 pub mod pg;
 pub mod pusher;
 pub mod service;

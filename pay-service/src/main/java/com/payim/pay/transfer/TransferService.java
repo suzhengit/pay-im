@@ -7,6 +7,8 @@ import com.payim.pay.account.InvalidAmountException;
 import com.payim.pay.account.LedgerEntry;
 import com.payim.pay.account.LedgerService;
 import com.payim.pay.account.PostingRequest;
+import com.payim.pay.outbox.PayEventPublisher;
+import com.payim.pay.outbox.PayEvents;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,10 +16,13 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 用户间转账,状态机见 docs/ledger-design.md 5.2。
@@ -39,6 +44,8 @@ public class TransferService {
   private final long feeBps;
   private final Duration expireAfter;
   private final InsertIgnore insertIgnore;
+  private PayEventPublisher events = PayEventPublisher.NOOP;
+  private TransactionTemplate tx;
 
   public TransferService(
       JdbcTemplate jdbc,
@@ -53,6 +60,18 @@ public class TransferService {
     this.clock = clock;
     this.feeBps = feeBps;
     this.expireAfter = Duration.ofHours(expireHours);
+  }
+
+  /** 事件发布器(outbox)。在资金事务内调用,见 docs/consistency.md。 */
+  @Autowired(required = false)
+  public void setEventPublisher(PayEventPublisher events) {
+    this.events = events;
+  }
+
+  /** 用于 {@link #refundExpired} 的逐笔事务(类内自调用不会触发 @Transactional 代理)。 */
+  @Autowired(required = false)
+  public void setTransactionManager(PlatformTransactionManager tm) {
+    this.tx = new TransactionTemplate(tm);
   }
 
   @Transactional
@@ -136,7 +155,9 @@ public class TransferService {
     long toAcc = ledger.ensureUserAccount(t.toUser());
     ledger.transfer(
         "trf:confirm:" + transferId, "TRF_CONFIRM", transferId, escrow, toAcc, t.amount());
-    return get(transferId);
+    Transfer done = get(transferId);
+    events.publish(PayEvents.transferCompleted(done, clock.instant()));
+    return done;
   }
 
   /** 退回给发送者。REJECTED 仅收款人,CANCELLED 仅发送者,EXPIRED 为系统调用(userId 忽略)且要求已过期。 */
@@ -177,7 +198,9 @@ public class TransferService {
     long fromAcc = ledger.ensureUserAccount(t.fromUser());
     ledger.transfer(
         "trf:refund:" + transferId, "TRF_REFUND", transferId, escrow, fromAcc, t.amount());
-    return get(transferId);
+    Transfer done = get(transferId);
+    events.publish(PayEvents.transferRefunded(done, reason, clock.instant()));
+    return done;
   }
 
   /** 定时任务入口:退回已过期的待确认转账,返回处理条数。 */
@@ -192,7 +215,11 @@ public class TransferService {
     int n = 0;
     for (long id : ids) {
       try {
-        refund(id, 0, RefundReason.EXPIRED);
+        if (tx != null) {
+          tx.executeWithoutResult(st -> refund(id, 0, RefundReason.EXPIRED));
+        } else {
+          refund(id, 0, RefundReason.EXPIRED);
+        }
         n++;
       } catch (TransferException ignored) {
         // 被并发确认/退回抢先,跳过

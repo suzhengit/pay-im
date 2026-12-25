@@ -1,5 +1,7 @@
 package com.payim.pay.redpacket;
 
+import com.payim.pay.outbox.PayEventPublisher;
+import com.payim.pay.outbox.PayEvents;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -16,6 +18,7 @@ public class RedPacketService {
   private final ClaimStock stock;
   private final Clock clock;
   private final Random random;
+  private PayEventPublisher events = PayEventPublisher.NOOP;
 
   public RedPacketService(
       RedPacketRepository repo, LedgerPort ledger, ClaimStock stock, Clock clock, Random random) {
@@ -29,6 +32,14 @@ public class RedPacketService {
   public RedPacketService(
       RedPacketRepository repo, LedgerPort ledger, ClaimStock stock, Clock clock) {
     this(repo, ledger, stock, clock, null);
+  }
+
+  /**
+   * 设置事件发布器(outbox)。生产环境的仓储实现应让"落账 + 写 outbox"处于同一数据库事务;事件按业务键去重,领取重试会补发事件。见 docs/consistency.md。
+   */
+  public RedPacketService withEventPublisher(PayEventPublisher events) {
+    this.events = events;
+    return this;
   }
 
   private Random rnd() {
@@ -105,6 +116,11 @@ public class RedPacketService {
       }
       throw e;
     }
+    // 重复领取也会走到这里:事件按 (packet,user) 去重,借此补发上次可能丢失的事件
+    events.publish(PayEvents.redPacketClaimed(packetId, userId, res.amount(), clock.instant()));
+    repo.find(packetId)
+        .filter(p -> p.status() == RedPacketStatus.FINISHED)
+        .ifPresent(p -> events.publish(PayEvents.redPacketFinished(packetId, clock.instant())));
     return new ClaimResult(res.amount(), !res.duplicate());
   }
 
@@ -124,6 +140,8 @@ public class RedPacketService {
       repo.markRefundFailed(packetId); // 人工处理
       throw e;
     }
+    events.publish(
+        PayEvents.redPacketExpired(packetId, p.senderId(), refund.getAsLong(), clock.instant()));
     return refund.getAsLong();
   }
 
