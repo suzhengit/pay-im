@@ -466,3 +466,44 @@ async fn adds_dead_letter_subject_to_stream_created_by_publisher() {
     until("dead letter", || counter(&e.metrics, "dead_letter") == 1).await;
     h.shutdown().await;
 }
+
+/// 回归(混沌场景 7C):NATS 不响应(宕机/断线)时,收到停止信号后必须在宽限期内退出,
+/// 不能卡在连接、建流或 flush 上等到被 SIGKILL。用一个只回 INFO/PONG、不回答任何 JetStream 请求的假服务端模拟。
+#[tokio::test]
+async fn shutdown_does_not_hang_when_nats_is_unresponsive() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let info = "INFO {\"server_id\":\"x\",\"version\":\"2.10.0\",\"proto\":1,\"host\":\"127.0.0.1\",\"port\":4222,\"max_payload\":1048576,\"headers\":true,\"jetstream\":true}\r\n";
+                let _ = s.write_all(info.as_bytes()).await;
+                let mut buf = vec![0u8; 4096];
+                loop {
+                    match s.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            if String::from_utf8_lossy(&buf[..n]).contains("PING") {
+                                let _ = s.write_all(b"PONG\r\n").await;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let e = env(0);
+    let h = start(fast_cfg(&format!("nats://127.0.0.1:{port}"), "T_HANG"), &e);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let t = Instant::now();
+    h.shutdown().await;
+    assert!(
+        t.elapsed() < Duration::from_secs(4),
+        "shutdown took {:?}",
+        t.elapsed()
+    );
+}

@@ -10,6 +10,12 @@ pub enum CoreError {
     PayOrderInvalid(String),
     #[error("pay order mismatch: {0}")]
     PayOrderMismatch(String),
+    #[error("recall window expired")]
+    RecallTimeout,
+    #[error("recall forbidden: {0}")]
+    RecallForbidden(String),
+    #[error("message not found")]
+    MsgNotFound,
     #[error("storage error: {0}")]
     Storage(String),
     #[error("internal error: {0}")]
@@ -26,6 +32,9 @@ impl CoreError {
             CoreError::NotInConversation => ErrorCode::NotInConversation,
             CoreError::PayOrderInvalid(_) => ErrorCode::PayOrderInvalid,
             CoreError::PayOrderMismatch(_) => ErrorCode::PayOrderMismatch,
+            CoreError::RecallTimeout => ErrorCode::RecallTimeout,
+            CoreError::RecallForbidden(_) => ErrorCode::RecallForbidden,
+            CoreError::MsgNotFound => ErrorCode::MsgNotFound,
             CoreError::Storage(_) | CoreError::Internal(_) => ErrorCode::Internal,
         }
     }

@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use super::service::Session;
 use super::types::Uid;
-use crate::proto::{Message, ReadReceiptPush, SeqNotify};
+use crate::proto::{Message, ReadReceiptPush, RecallPush, SeqNotify};
 
 #[async_trait]
 pub trait Pusher: Send + Sync {
@@ -17,6 +17,16 @@ pub trait Pusher: Send + Sync {
     /// 推送已读回执。
     async fn push_read(&self, uid: Uid, exclude: Option<&Session>, push: &ReadReceiptPush)
         -> usize;
+
+    /// 推送撤回通知。默认丢弃(离线成员经 sync 得到 `recalled=true` 的占位消息)。
+    async fn push_recall(
+        &self,
+        _uid: Uid,
+        _exclude: Option<&Session>,
+        _push: &RecallPush,
+    ) -> usize {
+        0
+    }
 
     /// 轻量通知(大群降级路径):只告知最新 seq,由客户端自行 sync。
     async fn push_seq_notify(&self, uid: Uid, notify: &SeqNotify) -> usize;

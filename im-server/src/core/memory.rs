@@ -115,6 +115,27 @@ impl MessageStore for MemoryStore {
         Ok(c.msgs[start..].to_vec())
     }
 
+    async fn get_message(&self, conv_id: &str, msg_id: u64) -> CoreResult<Option<Message>> {
+        let g = self.lock();
+        Ok(g.convs
+            .get(conv_id)
+            .and_then(|c| c.msgs.iter().find(|m| m.msg_id == msg_id).cloned()))
+    }
+
+    async fn mark_recalled(&self, conv_id: &str, msg_id: u64) -> CoreResult<bool> {
+        let mut g = self.lock();
+        let Some(m) = g
+            .convs
+            .get_mut(conv_id)
+            .and_then(|c| c.msgs.iter_mut().find(|m| m.msg_id == msg_id))
+        else {
+            return Ok(false);
+        };
+        m.recalled = true;
+        m.content = Some(crate::proto::MsgContent::default());
+        Ok(true)
+    }
+
     async fn max_seq(&self, conv_id: &str) -> CoreResult<u64> {
         Ok(max_seq_of(&self.lock(), conv_id))
     }

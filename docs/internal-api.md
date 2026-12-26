@@ -181,7 +181,11 @@ Content-Type: application/json
 | `POST /internal/reconcile/run?bizDate=YYYY-MM-DD` | 触发日终对账,见 `docs/reconciliation.md` |
 | `GET /internal/reconcile/batches/{id}`、`.../report.csv` | 对账报表 |
 
+| `POST /internal/v1/expire/run?limit=100` | 手动触发过期退回:退回已到期的 `OPEN` 红包(剩余金额退发送者)和 `PENDING_CONFIRM` 转账(退发送者,原因 `EXPIRED`)。与定时任务做同样的事,幂等,可重复调用。`limit` 为每类最多处理条数(1..1000,默认 100)。响应 `{"redPacketsExpired": n, "transfersRefunded": m}`。红包模块未启用时 `redPacketsExpired` 为 0。无密钥或密钥错误返回 403 |
+
 内部密钥为 pay-service 的 `payim.internal.api-key`(`PAY_INTERNAL_KEY`,至少 16 字符)。
+
+过期退回的定时任务:红包 `payim.redpacket.expiry-interval-ms`(默认 30000);转账 `payim.transfer.expiry.interval-ms`(默认 30000),`payim.transfer.expiry.enabled=false` 可关闭。红包可用 `ttlSeconds`(60..604800)创建短有效期;转账有效期是 `payim.transfer.expire-hours`(小时)。联调里用 psql 把 `expire_at` 改到过去,再调用上面的触发接口,不需要等待。
 
 ## 4. 事件(pay-service -> im-server,经 outbox + 队列)
 

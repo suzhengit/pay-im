@@ -54,20 +54,32 @@ fn now_ns() -> u128 {
 struct Client {
     ws: Ws,
     next: u64,
-    /// 收到的推送(msg_type, conv_id, msg_id, 原始 Message)
+    /// 收到的推送消息
     pushes: Vec<im_server::proto::Message>,
+    /// 收到的其他服务端主动帧(SeqNotify / ReadPush / RecallPush / Kick)
+    events: Vec<Body>,
 }
 
 impl Client {
     async fn connect(c: &Cfg, uid: u64) -> Client {
+        Client::connect_as(c, uid, "web", Default::default()).await
+    }
+
+    /// 以指定平台连接;`last_seq` 非空时带给服务端,用于重连后的 SeqNotify 提示。
+    async fn connect_as(
+        c: &Cfg,
+        uid: u64,
+        platform: &str,
+        last_seq: std::collections::HashMap<String, u64>,
+    ) -> Client {
         let (ws, _) = tokio_tungstenite::connect_async(&c.im_ws).await.expect("ws connect");
-        let mut cl = Client { ws, next: 1, pushes: vec![] };
+        let mut cl = Client { ws, next: 1, pushes: vec![], events: vec![] };
         cl.send(Body::AuthReq(AuthReq {
             token: token(&c.secret, uid, "payim-im"),
             device_id: format!("d{uid}"),
-            platform: "web".into(),
+            platform: platform.into(),
             app_version: "1".into(),
-            ..Default::default()
+            last_seq,
         }))
         .await;
         match cl.recv_reply().await.body {
@@ -85,14 +97,28 @@ impl Client {
         id
     }
 
-    /// 读下一个非 Pong、非 Push 的帧;Push 存入 pushes。
+    /// 服务端主动帧存入缓存,返回 None;应答帧原样返回。
+    fn absorb(&mut self, f: Frame) -> Option<Frame> {
+        match f.body {
+            Some(Body::PushMsg(p)) => {
+                self.pushes.push(p.msg.unwrap());
+                None
+            }
+            Some(Body::Pong(_)) => None,
+            Some(b @ (Body::ReadPush(_) | Body::RecallPush(_) | Body::SeqNotify(_) | Body::Kick(_))) => {
+                self.events.push(b);
+                None
+            }
+            _ => Some(f),
+        }
+    }
+
+    /// 读下一个应答帧;主动帧被缓存。
     async fn recv_reply(&mut self) -> Frame {
         loop {
             let f = self.next_frame(Duration::from_secs(10)).await.expect("timed out waiting for reply");
-            match f.body {
-                Some(Body::PushMsg(p)) => self.pushes.push(p.msg.unwrap()),
-                Some(Body::Pong(_)) => {}
-                _ => return f,
+            if let Some(f) = self.absorb(f) {
+                return f;
             }
         }
     }
@@ -106,12 +132,17 @@ impl Client {
         }
     }
 
-    async fn send_msg(&mut self, req: SendMsgReq) -> im_server::proto::SendMsgAck {
-        let id = self.send(Body::SendMsgReq(req)).await;
+    /// 发请求并等对应 req_id 的应答。
+    async fn request(&mut self, body: Body) -> Body {
+        let id = self.send(body).await;
         let f = self.recv_reply().await;
-        assert_eq!(f.req_id, id);
-        match f.body {
-            Some(Body::SendMsgAck(a)) => a,
+        assert_eq!(f.req_id, id, "reply for another request: {f:?}");
+        f.body.expect("empty reply")
+    }
+
+    async fn send_msg(&mut self, req: SendMsgReq) -> im_server::proto::SendMsgAck {
+        match self.request(Body::SendMsgReq(req)).await {
+            Body::SendMsgAck(a) => a,
             other => panic!("expected SendMsgAck, got {other:?}"),
         }
     }
@@ -122,23 +153,39 @@ impl Client {
         within: Duration,
         pred: impl Fn(&im_server::proto::Message) -> bool,
     ) -> Option<im_server::proto::Message> {
-        if let Some(i) = self.pushes.iter().position(&pred) {
-            return Some(self.pushes.remove(i));
-        }
         let end = Instant::now() + within;
         loop {
+            if let Some(i) = self.pushes.iter().position(&pred) {
+                return Some(self.pushes.remove(i));
+            }
             let left = end.checked_duration_since(Instant::now())?;
             let f = self.next_frame(left).await?;
-            if let Some(Body::PushMsg(p)) = f.body {
-                let m = p.msg.unwrap();
-                if pred(&m) {
-                    return Some(m);
-                }
-                self.pushes.push(m);
+            self.absorb(f);
+        }
+    }
+
+    /// 等待满足条件的主动帧(ReadPush/RecallPush/SeqNotify/Kick)。
+    async fn wait_event(&mut self, within: Duration, pred: impl Fn(&Body) -> bool) -> Option<Body> {
+        let end = Instant::now() + within;
+        loop {
+            if let Some(i) = self.events.iter().position(&pred) {
+                return Some(self.events.remove(i));
             }
+            let left = end.checked_duration_since(Instant::now())?;
+            let f = self.next_frame(left).await?;
+            self.absorb(f);
+        }
+    }
+
+    /// 在 `quiet` 时间内收集所有到达的推送(用于断言"没有重复/没有多余推送")。
+    async fn drain(&mut self, quiet: Duration) {
+        while let Some(f) = self.next_frame(quiet).await {
+            self.absorb(f);
         }
     }
 }
+
+mod scenarios;
 
 struct Report {
     ok: u32,
@@ -331,6 +378,8 @@ async fn main() {
     let s = resp.status().as_u16();
     let rep: Value = resp.json().await.unwrap_or(Value::Null);
     r.check("日终对账 200 且 status=CLEAN、diffCount=0", s == 200 && rep["status"] == "CLEAN" && rep["diffCount"] == 0, (&s, &rep));
+
+    scenarios::run(&h, &mut r).await;
 
     println!("\n总耗时 {} ms;{} 通过, {} 失败", total.elapsed().as_millis(), r.ok, r.bad);
     if let Ok(p) = std::env::var("E2E_RESULT_FILE") {

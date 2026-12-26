@@ -1,4 +1,4 @@
-target/
+**/target/
 .git/
 **/node_modules/
 web-demo/
@@ -7,3 +7,4 @@ scripts/
 docs/
 *.md
 **/*.log
+e2e-chaos/

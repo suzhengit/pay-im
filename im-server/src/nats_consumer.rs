@@ -64,6 +64,9 @@ pub fn backoff(base: Duration, max: Duration, delivered: i64) -> Duration {
     base.saturating_mul(1u32 << exp).min(max)
 }
 
+/// 收到停止信号后,等待消费会话收尾的最长时间。
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+
 pub struct NatsConsumerHandle {
     cancel: CancellationToken,
     join: JoinHandle<()>,
@@ -97,7 +100,23 @@ async fn run(
 ) {
     let mut delay = cfg.reconnect_base;
     loop {
-        match session(&cfg, &handler, &metrics, &cancel).await {
+        let sess = session(&cfg, &handler, &metrics, &cancel);
+        tokio::pin!(sess);
+        let res = tokio::select! {
+            r = &mut sess => r,
+            _ = cancel.cancelled() => {
+                // 正常情况下 session 自己会在 select 里看到取消并返回。NATS 不可用时它可能卡在
+                // 连接/建流/flush 上(请求会一直等重连),不能因此拖住进程退出(见 docs/chaos-report.md 场景 7C)。
+                match tokio::time::timeout(SHUTDOWN_GRACE, &mut sess).await {
+                    Ok(r) => r,
+                    Err(_) => {
+                        tracing::warn!("nats payment consumer did not stop within grace period, abandoning");
+                        return;
+                    }
+                }
+            }
+        };
+        match res {
             Ok(()) => {
                 tracing::info!("nats payment consumer stopped");
                 return;
@@ -171,7 +190,8 @@ async fn session(
     loop {
         let next = tokio::select! {
             _ = cancel.cancelled() => {
-                let _ = client.flush().await;
+                // 断线时 flush 会一直等重连,限时即可;未 ack 的消息由服务端重投。
+                let _ = tokio::time::timeout(Duration::from_secs(1), client.flush()).await;
                 return Ok(());
             }
             n = messages.next() => n,

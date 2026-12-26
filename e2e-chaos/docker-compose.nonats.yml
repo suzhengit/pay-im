@@ -1,0 +1,5 @@
+# 场景 7 对照组:im-server 不启用 NATS 消费(IM_NATS_URL 为空即关闭)。
+services:
+  im-server:
+    environment:
+      IM_NATS_URL: ""

@@ -209,6 +209,30 @@ impl MessageStore for PgStore {
         find_dup(&mut conn, sender_uid, client_msg_id).await
     }
 
+    async fn get_message(&self, conv_id: &str, msg_id: u64) -> CoreResult<Option<Message>> {
+        let sql = format!("SELECT {MSG_COLS} FROM im.message WHERE conv_id = $1 AND msg_id = $2");
+        let row = sqlx::query(&sql)
+            .bind(conv_id)
+            .bind(msg_id as i64)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.as_ref().map(row_to_message).transpose()
+    }
+
+    async fn mark_recalled(&self, conv_id: &str, msg_id: u64) -> CoreResult<bool> {
+        let empty = MsgContent::default().encode_to_vec();
+        let n = sqlx::query(
+            "UPDATE im.message SET recalled = TRUE, content = $3 WHERE conv_id = $1 AND msg_id = $2",
+        )
+        .bind(conv_id)
+        .bind(msg_id as i64)
+        .bind(empty)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(n > 0)
+    }
+
     async fn range_after(
         &self,
         conv_id: &str,

@@ -1,0 +1,17 @@
+# 场景 6:两个服务改用公钥验签(ES256 或 RS256),不再信任 HS256 开发密钥。
+# 公钥由 run.sh 生成在 e2e-chaos/.keys/,只读挂载到 /keys。算法由 CHAOS_JWT_ALG 决定。
+services:
+  im-server:
+    environment:
+      IM_JWT_DEV_HS256_SECRET: !reset null
+      IM_JWT_PUBLIC_KEY_FILE: /keys/${CHAOS_JWT_ALG_LC:-es256}.pub.pem
+      IM_JWT_ALG: ${CHAOS_JWT_ALG:-ES256}
+    volumes:
+      - ${CHAOS_DIR:?run via run.sh}/.keys:/keys:ro
+  pay-service:
+    environment:
+      PAY_JWT_DEV_HS256_SECRET: ""
+      PAY_JWT_PUBLIC_KEY_FILE: /keys/${CHAOS_JWT_ALG_LC:-es256}.pub.pem
+      PAY_JWT_ALG: ${CHAOS_JWT_ALG:-ES256}
+    volumes:
+      - ${CHAOS_DIR:?run via run.sh}/.keys:/keys:ro

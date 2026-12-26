@@ -10,7 +10,7 @@ use super::clock::Clock;
 use super::pusher::Pusher;
 use super::service::Session;
 use super::types::Uid;
-use crate::proto::{Message, ReadReceiptPush, SeqNotify};
+use crate::proto::{Message, ReadReceiptPush, RecallPush, SeqNotify};
 
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
@@ -28,6 +28,11 @@ pub enum Pushed {
     Notify {
         uid: Uid,
         notify: SeqNotify,
+    },
+    Recall {
+        uid: Uid,
+        exclude: Option<String>,
+        push: RecallPush,
     },
 }
 
@@ -81,6 +86,16 @@ impl Pusher for RecordingPusher {
         self.record(
             uid,
             Pushed::Read {
+                uid,
+                exclude: exclude.map(|s| s.device_id.clone()),
+                push: push.clone(),
+            },
+        )
+    }
+    async fn push_recall(&self, uid: Uid, exclude: Option<&Session>, push: &RecallPush) -> usize {
+        self.record(
+            uid,
+            Pushed::Recall {
                 uid,
                 exclude: exclude.map(|s| s.device_id.clone()),
                 push: push.clone(),

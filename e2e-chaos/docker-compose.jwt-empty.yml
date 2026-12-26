@@ -1,0 +1,6 @@
+# 场景 6 附加:公钥模式下把 HS256 开发密钥误配成空串(IM_JWT_DEV_HS256_SECRET="")。
+# 修复前 im-server 会把空串当成有效 HS256 密钥,任何人都能用空密钥签发令牌。
+services:
+  im-server:
+    environment:
+      IM_JWT_DEV_HS256_SECRET: ""

@@ -12,6 +12,9 @@ spring:
     url: jdbc:h2:mem:payim;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1
     username: sa
     password: ""
+    hikari:
+      # 数据库不可用时快速失败(默认 30s 会让请求挂住直到客户端超时,见 docs/chaos-report.md 场景 4)
+      connection-timeout: ${PAY_DB_CONNECTION_TIMEOUT_MS:5000}
   flyway:
     locations: classpath:db/migration/common,classpath:db/migration/{vendor}
 payim:

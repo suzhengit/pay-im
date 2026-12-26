@@ -7,7 +7,7 @@
 
 use async_trait::async_trait;
 
-use super::error::CoreResult;
+use super::error::{CoreError, CoreResult};
 use super::types::{AppendOutcome, ReadAdvance, Uid, UserConv};
 use crate::proto::Message;
 
@@ -38,6 +38,16 @@ pub trait MessageStore: Send + Sync {
 
     /// 最近 `limit` 条,按 seq 升序返回。
     async fn latest(&self, conv_id: &str, limit: u32) -> CoreResult<Vec<Message>>;
+
+    /// 按 msg_id 取会话内的一条消息(撤回用)。默认不支持。
+    async fn get_message(&self, _conv_id: &str, _msg_id: u64) -> CoreResult<Option<Message>> {
+        Err(CoreError::Internal("get_message not supported".into()))
+    }
+
+    /// 标记撤回:`recalled=true` 并清空内容,seq 不变。幂等。返回 false 表示消息不存在。
+    async fn mark_recalled(&self, _conv_id: &str, _msg_id: u64) -> CoreResult<bool> {
+        Err(CoreError::Internal("mark_recalled not supported".into()))
+    }
 
     /// 会话当前最大 seq,无消息为 0。
     async fn max_seq(&self, conv_id: &str) -> CoreResult<u64>;

@@ -18,7 +18,7 @@ use crate::gateway::registry::{ConnSender, Platform};
 use crate::gateway::traits::{encode_frame, ConnInfo, Dispatcher, MessageSink};
 use crate::proto::frame::Body;
 use crate::proto::{
-    AuthReq, ErrorCode, ErrorResp, Frame, Message, PushMsg, ReadReceiptPush, SeqNotify,
+    AuthReq, ErrorCode, ErrorResp, Frame, Message, PushMsg, ReadReceiptPush, RecallPush, SeqNotify,
 };
 
 const CONN_QUEUE: usize = 256;
@@ -70,6 +70,10 @@ impl Pusher for SinkPusher {
         push: &ReadReceiptPush,
     ) -> usize {
         self.push(uid, exclude, Body::ReadPush(push.clone()))
+    }
+
+    async fn push_recall(&self, uid: Uid, exclude: Option<&Session>, push: &RecallPush) -> usize {
+        self.push(uid, exclude, Body::RecallPush(push.clone()))
     }
 
     async fn push_seq_notify(&self, uid: Uid, notify: &SeqNotify) -> usize {
@@ -133,7 +137,10 @@ async fn handle(core: &ImCore, who: &Session, sender: &ConnSender, frame: Frame)
                 tracing::debug!(uid = who.uid, error = %e, "push_ack rejected");
             }
         }
-        // 撤回等尚未实现;未知分支忽略以保持向前兼容(协议文档 §10)。
+        Some(Body::RecallReq(req)) => {
+            reply(sender, req_id, Body::RecallAck(core.recall(who, req).await));
+        }
+        // 其余未实现;未知分支忽略以保持向前兼容(协议文档 §10)。
         Some(other) => {
             tracing::debug!(uid = who.uid, ?other, "frame not handled by core");
             reply(

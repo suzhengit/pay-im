@@ -20,7 +20,8 @@ use crate::proto::msg_content::Content;
 use crate::proto::sync_resp::ConvMessages;
 use crate::proto::{
     ChatType, ErrorCode, Message, MsgContent, MsgType, PushAck, ReadReceiptAck, ReadReceiptPush,
-    ReadReceiptReq, SendMsgAck, SendMsgReq, SeqNotify, SyncReq, SyncResp,
+    ReadReceiptReq, RecallAck, RecallPush, RecallReq, SendMsgAck, SendMsgReq, SeqNotify, SyncReq,
+    SyncResp,
 };
 
 const DAY_MS: i64 = 86_400_000;
@@ -43,6 +44,8 @@ pub struct CoreConfig {
     pub retention_ms: i64,
     /// 群成员数超过该值时,对其他成员只发 `SeqNotify`,不推完整消息。见 docs/group-fanout.md。
     pub big_group_threshold: usize,
+    /// 发送者可撤回自己消息的时限(毫秒),默认 2 分钟(协议文档 §7)。
+    pub recall_window_ms: i64,
 }
 
 impl Default for CoreConfig {
@@ -54,6 +57,7 @@ impl Default for CoreConfig {
             max_convs_per_sync: 100,
             retention_ms: 30 * DAY_MS,
             big_group_threshold: 1000,
+            recall_window_ms: 120_000,
         }
     }
 }
@@ -469,6 +473,73 @@ impl ImCore {
         self.store
             .advance_device_ack(who.uid, &who.device_id, &ack.conv_id, seq)
             .await
+    }
+
+    // ---------------------------------------------------------------- 撤回
+
+    /// 撤回(协议文档 §7)。仅发送者、限时;红包/转账/系统消息不可撤回;重复撤回幂等返回 OK。
+    /// 推送给会话所有成员(发送端设备以外),离线成员经 sync 得到 `recalled=true` 的占位消息。
+    pub async fn recall(&self, who: &Session, req: RecallReq) -> RecallAck {
+        let msg_id = req.msg_id;
+        match self.try_recall(who, &req).await {
+            Ok(()) => RecallAck {
+                code: ErrorCode::Ok as i32,
+                message: String::new(),
+                msg_id,
+            },
+            Err(e) => RecallAck {
+                code: e.code() as i32,
+                message: e.to_string(),
+                msg_id,
+            },
+        }
+    }
+
+    async fn try_recall(&self, who: &Session, req: &RecallReq) -> CoreResult<()> {
+        let kind = self.check_member(who.uid, &req.conv_id).await?;
+        let m = self
+            .store
+            .get_message(&req.conv_id, req.msg_id)
+            .await?
+            .ok_or(CoreError::MsgNotFound)?;
+        if m.sender_uid != who.uid {
+            return Err(CoreError::RecallForbidden(
+                "only the sender can recall".into(),
+            ));
+        }
+        if matches!(
+            MsgType::try_from(m.msg_type),
+            Ok(MsgType::RedPacket | MsgType::Transfer | MsgType::System)
+        ) {
+            return Err(CoreError::RecallForbidden(
+                "this message type cannot be recalled".into(),
+            ));
+        }
+        if m.recalled {
+            return Ok(());
+        }
+        if self.clock.now_ms() - m.server_time_ms > self.cfg.recall_window_ms {
+            return Err(CoreError::RecallTimeout);
+        }
+        if !self.store.mark_recalled(&req.conv_id, req.msg_id).await? {
+            return Err(CoreError::MsgNotFound);
+        }
+        let push = RecallPush {
+            conv_id: req.conv_id.clone(),
+            msg_id: req.msg_id,
+            seq: m.seq,
+            operator_uid: who.uid,
+            recall_time_ms: self.clock.now_ms(),
+        };
+        let recipients = match kind {
+            ConvKind::Single(a, b) => vec![a, b],
+            ConvKind::Group(g) => self.store.group_members(g).await?,
+        };
+        for uid in recipients {
+            let own = Some(who).filter(|s| s.uid == uid);
+            self.pusher.push_recall(uid, own, &push).await;
+        }
+        Ok(())
     }
 
     // ---------------------------------------------------------------- 已读

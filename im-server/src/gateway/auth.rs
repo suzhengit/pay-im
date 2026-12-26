@@ -128,6 +128,10 @@ impl JwtVerifier {
 
     /// 仅供本地开发/压测:HS256 共享密钥。生产环境不得启用(main 里有显式开关与告警)。
     pub fn add_dev_hs256(&mut self, secret: &[u8]) {
+        // 空密钥等于任何人都能签发令牌(例如 compose 里写成 `IM_JWT_DEV_HS256_SECRET: ""`),直接忽略。
+        if secret.is_empty() {
+            return;
+        }
         self.keys.push(KeyEntry {
             kid: None,
             alg: Algorithm::HS256,
@@ -350,6 +354,21 @@ pub(crate) mod tests {
             v.verify(&no_exp, "dev1", now * 1000),
             Err(AuthError::Invalid)
         );
+    }
+
+    #[test]
+    fn empty_hs256_secret_is_ignored() {
+        // 回归(混沌场景 6):空的开发密钥曾被当作有效 HS256 密钥,任何人可用空密钥签发令牌。
+        let mut v = JwtVerifier::new();
+        v.add_dev_hs256(b"");
+        assert!(v.is_empty());
+        let t = encode(
+            &Header::new(Algorithm::HS256),
+            &json!({"sub":"42","did":"dev1","exp": now_s()+600,"aud":AUDIENCE}),
+            &EncodingKey::from_secret(b""),
+        )
+        .unwrap();
+        assert!(v.verify(&t, "dev1", now_s() * 1000).is_err());
     }
 
     #[test]

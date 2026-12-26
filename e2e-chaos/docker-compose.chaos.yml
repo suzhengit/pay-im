@@ -1,0 +1,9 @@
+# 混沌测试覆盖层(与 deploy/docker-compose.yml 叠加使用,不修改 deploy/)。
+# 端口由 run.sh 通过环境变量(POSTGRES_PORT 等)重映射;这里只固定镜像名,
+# 使 up 不加 --build 时复用已构建的镜像(代码修复后 run.sh 会按需 --build)。
+name: payim-chaos
+services:
+  im-server:
+    image: payim-chaos-im-server:latest
+  pay-service:
+    image: payim-chaos-pay-service:latest

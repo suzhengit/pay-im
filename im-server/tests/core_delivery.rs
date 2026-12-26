@@ -12,7 +12,7 @@ use im_server::core::{CoreConfig, ImCore, MemoryStore, MessageStore, Session, Sy
 use im_server::proto::msg_content::Content;
 use im_server::proto::sync_req::ConvCursor;
 use im_server::proto::{
-    ChatType, ErrorCode, MsgContent, MsgType, PayEventContent, PushAck, ReadReceiptReq,
+    ChatType, ErrorCode, MsgContent, MsgType, PayEventContent, PushAck, ReadReceiptReq, RecallReq,
     RedPacketContent, SendMsgReq, SyncReq, TextContent,
 };
 
@@ -658,4 +658,88 @@ mod adapter {
     }
 
     use std::sync::Arc;
+}
+
+#[tokio::test]
+async fn recall_rules_push_and_sync_placeholder() {
+    let e = env().await;
+    let a = Session::new(1, "a");
+    let ack = e.core.send(&a, single("r1", 2, "oops")).await;
+    let conv = single_conv_id(1, 2);
+    e.disp.take();
+
+    // 非发送者不能撤回;不存在的消息;
+    let b = Session::new(2, "b");
+    let r = e
+        .core
+        .recall(
+            &b,
+            RecallReq {
+                conv_id: conv.clone(),
+                msg_id: ack.msg_id,
+            },
+        )
+        .await;
+    assert_eq!(r.code, ErrorCode::RecallForbidden as i32);
+    let r = e
+        .core
+        .recall(
+            &a,
+            RecallReq {
+                conv_id: conv.clone(),
+                msg_id: 42,
+            },
+        )
+        .await;
+    assert_eq!(r.code, ErrorCode::MsgNotFound as i32);
+    // 非会话成员
+    let c = Session::new(3, "c");
+    let r = e
+        .core
+        .recall(
+            &c,
+            RecallReq {
+                conv_id: conv.clone(),
+                msg_id: ack.msg_id,
+            },
+        )
+        .await;
+    assert_eq!(r.code, ErrorCode::NotInConversation as i32);
+
+    // 发送者撤回成功,推给对端和自己的其他设备(排除发送设备),重复撤回幂等且不再推送
+    let req = RecallReq {
+        conv_id: conv.clone(),
+        msg_id: ack.msg_id,
+    };
+    let r = e.core.recall(&a, req.clone()).await;
+    assert_eq!(r.code, ErrorCode::Ok as i32);
+    let pushed = e.disp.take();
+    assert!(pushed.iter().any(|p| matches!(p, Pushed::Recall { uid: 2, exclude: None, push } if push.seq == 1 && push.operator_uid == 1)));
+    assert!(pushed
+        .iter()
+        .any(|p| matches!(p, Pushed::Recall { uid: 1, exclude: Some(d), .. } if d == "a")));
+    assert_eq!(e.core.recall(&a, req).await.code, ErrorCode::Ok as i32);
+    assert!(e.disp.take().is_empty());
+
+    // 离线端 sync:seq 占位保留,recalled=true,内容清空
+    let resp = e.core.sync(&b, cursor(&conv, 0)).await.unwrap();
+    let m = &resp.convs[0].msgs[0];
+    assert!(m.recalled && m.seq == 1);
+    assert_eq!(m.content.clone().unwrap_or_default().content, None);
+
+    // 超时不可撤回
+    let ack2 = e.core.send(&a, single("r2", 2, "late")).await;
+    e.clock.advance(120_001);
+    let r = e
+        .core
+        .recall(
+            &a,
+            RecallReq {
+                conv_id: conv.clone(),
+                msg_id: ack2.msg_id,
+            },
+        )
+        .await;
+    assert_eq!(r.code, ErrorCode::RecallTimeout as i32);
+    // 红包/转账消息不可撤回由 e2e(真实 pay-service 绑定)覆盖。
 }
