@@ -102,6 +102,36 @@ public class LedgerServiceImpl implements LedgerService {
                 LedgerEntry.debit(fromAccount, amount), LedgerEntry.credit(toAccount, amount))));
   }
 
+  /**
+   * 接口默认方法不带事务注解,经代理调用时不会开事务,内部再调 {@code this.transfer} 属于自调用,同样不开。PostgreSQL 的借贷平衡约束触发器是
+   * DEFERRED,必须在同一事务里提交时才检查;没有事务时每条分录单独提交,第一条就会报"unbalanced"。(H2 没有触发器,此前未暴露。)
+   */
+  @Override
+  @Transactional
+  public long freezeToEscrow(
+      String idemKey,
+      String bizType,
+      long bizId,
+      long userAccount,
+      long escrowAccount,
+      long amount) {
+    return LedgerService.super.freezeToEscrow(
+        idemKey, bizType, bizId, userAccount, escrowAccount, amount);
+  }
+
+  @Override
+  @Transactional
+  public long releaseFromEscrow(
+      String idemKey,
+      String bizType,
+      long bizId,
+      long escrowAccount,
+      long userAccount,
+      long amount) {
+    return LedgerService.super.releaseFromEscrow(
+        idemKey, bizType, bizId, escrowAccount, userAccount, amount);
+  }
+
   @Override
   @Transactional
   public long post(PostingRequest req) {

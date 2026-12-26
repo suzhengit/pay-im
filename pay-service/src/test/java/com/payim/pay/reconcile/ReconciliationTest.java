@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.payim.pay.account.AccountType;
 import com.payim.pay.account.FundingService;
 import com.payim.pay.account.LedgerService;
+import com.payim.pay.account.TestSupport;
 import com.payim.pay.redpacket.LedgerServiceAdapter;
 import com.payim.pay.redpacket.RedPacketStatus;
 import com.payim.pay.transfer.RefundReason;
@@ -36,7 +37,7 @@ import org.springframework.test.web.servlet.MockMvc;
     properties = {
       "payim.reconcile.enabled=true",
       "payim.reconcile.schedule-enabled=false",
-      "spring.datasource.url=jdbc:h2:mem:recon;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1"
+      "spring.datasource.url=${payim.test.db-url:jdbc:h2:mem:recon;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1}"
     })
 @AutoConfigureMockMvc
 class ReconciliationTest {
@@ -69,9 +70,9 @@ class ReconciliationTest {
     jdbc.update("DELETE FROM recon_batch");
     jdbc.update("DELETE FROM channel_order");
     jdbc.update("DELETE FROM transfer");
-    jdbc.update("UPDATE journal SET reverses_id = NULL");
-    jdbc.update("DELETE FROM journal_entry");
-    jdbc.update("DELETE FROM journal");
+    TestSupport.tamper(jdbc, "UPDATE journal SET reverses_id = NULL");
+    TestSupport.tamper(jdbc, "DELETE FROM journal_entry");
+    TestSupport.tamper(jdbc, "DELETE FROM journal");
     jdbc.update("DELETE FROM account WHERE id > 2");
     jdbc.update("UPDATE account SET balance = 0 WHERE id <= 2");
   }
@@ -168,8 +169,8 @@ class ReconciliationTest {
             "SELECT id FROM journal WHERE biz_type='TRF_CREATE' AND biz_id = ?",
             Long.class,
             t.id());
-    jdbc.update(
-        "DELETE FROM journal_entry WHERE journal_id = ? AND account_id = ?", journal, escrow);
+    TestSupport.tamper(
+        jdbc, "DELETE FROM journal_entry WHERE journal_id = ? AND account_id = ?", journal, escrow);
     ReconReport r = run();
     ReconDiff uj = find(r, DiffType.UNBALANCED_JOURNAL, String.valueOf(journal));
     assertThat(uj.expected()).isEqualTo(1000); // 借方仍在
@@ -179,7 +180,7 @@ class ReconciliationTest {
     assertThat(bm.expected()).isZero();
     assertThat(bm.actual()).isEqualTo(1000);
     // 整张凭证的分录被删光:空凭证
-    jdbc.update("DELETE FROM journal_entry WHERE journal_id = ?", journal);
+    TestSupport.tamper(jdbc, "DELETE FROM journal_entry WHERE journal_id = ?", journal);
     ReconReport r2 = run();
     assertThat(find(r2, DiffType.EMPTY_JOURNAL, String.valueOf(journal)).actual()).isZero();
   }
@@ -235,7 +236,8 @@ class ReconciliationTest {
             Long.class,
             t.id());
     long payee = ledger.ensureUserAccount(b);
-    jdbc.update(
+    TestSupport.tamper(
+        jdbc,
         "INSERT INTO journal_entry (journal_id, account_id, direction, amount, balance_after)"
             + " SELECT journal_id, account_id, direction, amount, balance_after FROM journal_entry"
             + " WHERE journal_id = ? AND account_id = ?",

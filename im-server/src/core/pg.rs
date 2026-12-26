@@ -427,7 +427,10 @@ impl SocialStore for PgStore {
     async fn add_friend(&self, a: Uid, b: Uid, now_ms: i64) -> CoreResult<bool> {
         let mut tx = self.pool.begin().await?;
         let mut new = false;
-        for (x, y) in [(a, b), (b, a)] {
+        // 两行必须按固定顺序(小 uid 在前)写入:A 加 B 与 B 加 A 同时发生时,若各自先写自己方向的行,
+        // 会互相等对方持有的行锁而死锁(PostgreSQL 报 deadlock detected)。固定顺序下后到者只会排队。
+        let (lo, hi) = (a.min(b), a.max(b));
+        for (x, y) in [(lo, hi), (hi, lo)] {
             let r = sqlx::query(
                 "INSERT INTO im.friend (uid, friend_uid, created_at_ms) VALUES ($1, $2, $3) \
                  ON CONFLICT DO NOTHING",
@@ -437,9 +440,7 @@ impl SocialStore for PgStore {
             .bind(now_ms)
             .execute(&mut *tx)
             .await?;
-            if x == a {
-                new = r.rows_affected() > 0;
-            }
+            new |= r.rows_affected() > 0;
         }
         tx.commit().await?;
         Ok(new)

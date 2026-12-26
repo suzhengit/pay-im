@@ -34,13 +34,17 @@ class RedPacketRestartTest {
 
   @TempDir Path dir;
 
+  /** it-pg profile 下三次启动共用同一个 schema(跨重启保持状态)。 */
+  final String schemaId = UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+
   ConfigurableApplicationContext start() {
     String url =
         "jdbc:h2:file:"
             + dir.resolve("payim")
             + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000";
     return new SpringApplicationBuilder(PayServiceApplication.class)
-        .properties("server.port=0", "spring.datasource.url=" + url)
+        .properties(
+            "server.port=0", "spring.datasource.url=" + url, "payim.it.schema=restart_" + schemaId)
         .run();
   }
 

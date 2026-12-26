@@ -32,6 +32,10 @@ payim:
     fee-bps: 0
     expire-hours: 24
 management:
+  health:
+    redis:
+      # 默认库存用内存实现时不连 Redis;payim.redpacket.stock=redis 的环境(prod profile)会打开
+      enabled: false
   endpoints:
     web:
       exposure:

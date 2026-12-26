@@ -12,8 +12,9 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      # 首次初始化(数据目录为空)时执行账本 DDL
-      - ../docs/ledger-schema.sql:/docker-entrypoint-initdb.d/01-ledger-schema.sql:ro
+      # 表结构由应用启动时自动迁移:pay-service 用 Flyway(public schema),
+      # im-server 用 sqlx migrate(im schema)。docs/ledger-schema.sql 只是设计稿,
+      # 不能在这里初始化,否则会与 Flyway 的 V1__ledger_core.sql 重复建表。
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -48,34 +49,60 @@ services:
       timeout: 3s
       retries: 10
 
-  # ---- 应用服务占位(对应工程就绪后取消注释)----
-  # im-server:
-  #   build: ../im-server
-  #   depends_on:
-  #     postgres: { condition: service_healthy }
-  #     redis: { condition: service_healthy }
-  #     nats: { condition: service_healthy }
-  #   environment:
-  #     DATABASE_URL: postgres://${POSTGRES_USER:-payim}:${POSTGRES_PASSWORD:-payim_dev_password}@postgres:5432/${POSTGRES_DB:-payim}
-  #     REDIS_URL: redis://redis:6379
-  #     NATS_URL: nats://nats:4222
-  #   ports:
-  #     - "8080:8080"
-  #
-  # pay-service:
-  #   build: ../pay-service
-  #   depends_on:
-  #     postgres: { condition: service_healthy }
-  #     redis: { condition: service_healthy }
-  #     nats: { condition: service_healthy }
-  #   environment:
-  #     SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-payim}
-  #     SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-payim}
-  #     SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-payim_dev_password}
-  #     SPRING_DATA_REDIS_HOST: redis
-  #     NATS_URL: nats://nats:4222
-  #   ports:
-  #     - "8081:8081"
+  im-server:
+    build:
+      context: ..
+      dockerfile: im-server/Dockerfile
+    depends_on:
+      postgres: { condition: service_healthy }
+      nats: { condition: service_healthy }
+    environment:
+      IM_HTTP_ADDR: 0.0.0.0:8080
+      IM_STORE: postgres
+      IM_DATABASE_URL: postgres://${POSTGRES_USER:-payim}:${POSTGRES_PASSWORD:-payim_dev_password}@postgres:5432/${POSTGRES_DB:-payim}
+      IM_JWT_DEV_HS256_SECRET: ${JWT_DEV_HS256_SECRET:?copy deploy/.env.example to deploy/.env}
+      IM_INTERNAL_KEY: ${IM_INTERNAL_KEY:?copy deploy/.env.example to deploy/.env}
+      IM_PAY_BASE_URL: http://pay-service:8081
+      IM_PAY_INTERNAL_KEY: ${PAY_INTERNAL_KEY:?copy deploy/.env.example to deploy/.env}
+      IM_NATS_URL: nats://nats:4222
+      RUST_LOG: ${IM_RUST_LOG:-info}
+    ports:
+      - "${IM_PORT:-8080}:8080"
+    restart: unless-stopped
+
+  pay-service:
+    build:
+      context: ..
+      dockerfile: pay-service/Dockerfile
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      nats: { condition: service_healthy }
+    environment:
+      # 与 im-server 共用一个库:im-server 的 sqlx 会在 public 建 _sqlx_migrations,
+      # Flyway 遇到非空 public 且无历史表会拒绝启动,所以 pay-service 独占 pay schema
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-payim}?currentSchema=pay
+      SPRING_FLYWAY_SCHEMAS: pay
+      SPRING_FLYWAY_DEFAULT_SCHEMA: pay
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-payim}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-payim_dev_password}
+      SPRING_DATA_REDIS_HOST: redis
+      PAY_JWT_DEV_HS256_SECRET: ${JWT_DEV_HS256_SECRET:?copy deploy/.env.example to deploy/.env}
+      PAY_INTERNAL_KEY: ${PAY_INTERNAL_KEY:?copy deploy/.env.example to deploy/.env}
+      PAYIM_REDPACKET_ENABLED: "true"
+      PAYIM_REDPACKET_STOCK: redis
+      PAYIM_EVENTBUS: nats
+      PAYIM_OUTBOX_RELAY_ENABLED: "true"
+      PAYIM_NATS_URL: nats://nats:4222
+      PAYIM_IM_BASE_URL: http://im-server:8080
+      PAYIM_IM_INTERNAL_KEY: ${IM_INTERNAL_KEY:?copy deploy/.env.example to deploy/.env}
+      # 开发用:模拟支付通道(凭空充值),生产必须为 false(prod profile 默认关闭)
+      PAYIM_CHANNEL_SIMULATED: "true"
+      PAYIM_RECONCILE_ENABLED: "true"
+      PAYIM_RECONCILE_SCHEDULE_ENABLED: "false"
+    ports:
+      - "${PAY_PORT:-8081}:8081"
+    restart: unless-stopped
 
 volumes:
   postgres-data:

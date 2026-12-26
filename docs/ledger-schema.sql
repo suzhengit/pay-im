@@ -1,4 +1,6 @@
 -- PayIM 支付层复式账本 DDL (PostgreSQL 14+)
+-- 本文件是设计参考,已在 PostgreSQL 16 上整体执行通过。实际建库以 pay-service 的 Flyway 迁移为准(db/migration),
+-- 迁移另含 outbox、pay_order_binding 两张表;本文件另含 channel_statement、对账视图和存储过程示例,迁移未采用。
 -- 金额一律为最小货币单位的 bigint(分),禁止浮点/numeric。
 -- 约定: 余额按账户 normal_side 计算: 与 normal_side 同向的分录增加余额,反向减少。
 --   用户/红包中间户/转账中间户/手续费户 normal_side = 'C' (负债/收入类)
@@ -175,7 +177,7 @@ CREATE TABLE red_packet (
     id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     idem_key         text   NOT NULL UNIQUE,         -- 发红包请求幂等键(客户端生成)
     sender_id        bigint NOT NULL,
-    conversation_id  bigint,
+    conversation_id  text,            -- 会话键,如 "g:1" / "u:1:2"(与迁移 V10 一致)
     kind             text   NOT NULL DEFAULT 'RANDOM' CHECK (kind IN ('RANDOM','FIXED')),
     total_amount     bigint NOT NULL CHECK (total_amount > 0),
     total_count      int    NOT NULL CHECK (total_count > 0 AND total_count <= 200),
@@ -229,7 +231,7 @@ CREATE TRIGGER rp_transition BEFORE UPDATE ON red_packet
 -- 发红包: 一个事务内 建单 + 建中间户 + 预分配槽位 + 记账(发送者 -> 红包中间户)
 -- p_amounts 由应用层按"二倍均值"等算法生成, 此处只校验总额/份数/每份>=1
 CREATE FUNCTION red_packet_create(p_idem_key text, p_sender bigint, p_amounts bigint[],
-                                  p_expire_at timestamptz, p_conv bigint DEFAULT NULL,
+                                  p_expire_at timestamptz, p_conv text DEFAULT NULL,
                                   p_kind text DEFAULT 'RANDOM')
 RETURNS bigint LANGUAGE plpgsql AS $$
 DECLARE
@@ -474,6 +476,7 @@ CREATE TABLE recon_batch (
     recon_type text NOT NULL CHECK (recon_type IN ('LEDGER_INTERNAL','CHANNEL','BIZ_VS_LEDGER')),
     status     text NOT NULL DEFAULT 'RUNNING' CHECK (status IN ('RUNNING','CLEAN','HAS_DIFF')),
     diff_count int  NOT NULL DEFAULT 0,
+    trigger_type text NOT NULL DEFAULT 'SCHEDULED' CHECK (trigger_type IN ('SCHEDULED','MANUAL')),
     started_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz,
     UNIQUE (biz_date, recon_type)             -- 同一天同类型只跑一批, 重跑需先作废

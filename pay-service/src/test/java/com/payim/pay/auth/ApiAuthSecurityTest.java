@@ -33,7 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
     properties = {
       "payim.reconcile.enabled=true",
       "payim.reconcile.schedule-enabled=false",
-      "spring.datasource.url=jdbc:h2:mem:authsec;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1"
+      "spring.datasource.url=${payim.test.db-url:jdbc:h2:mem:authsec;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1}"
     })
 @AutoConfigureMockMvc
 class ApiAuthSecurityTest {

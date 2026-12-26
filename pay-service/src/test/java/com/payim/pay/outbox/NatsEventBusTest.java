@@ -34,10 +34,24 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class NatsEventBusTest {
   private Process server;
+  private boolean available;
   private String url;
 
   @BeforeAll
   void startServer() throws Exception {
+    // NATS_TEST_URL=nats://host:port:连已有的真实 NATS(如容器),不再启动本地 nats-server 进程
+    String external = System.getenv("NATS_TEST_URL");
+    if (external != null && !external.isBlank()) {
+      url = external;
+      try (Connection c = Nats.connect(url)) {
+        // 专用测试服务器:删除全部流(其他流的主题可能与 pay.events.> 重叠,例如 im-server 测试留下的),从干净状态开始
+        for (String name : c.jetStreamManagement().getStreamNames()) {
+          c.jetStreamManagement().deleteStream(name);
+        }
+      }
+      available = true;
+      return;
+    }
     String bin = System.getenv("NATS_SERVER_BIN");
     if (bin == null || bin.isBlank()) {
       bin = "nats-server";
@@ -58,6 +72,7 @@ class NatsEventBusTest {
     long deadline = System.currentTimeMillis() + 10_000;
     while (System.currentTimeMillis() < deadline) {
       try (Connection c = Nats.connect(url)) {
+        available = true;
         return;
       } catch (Exception e) {
         Thread.sleep(100);
@@ -95,7 +110,7 @@ class NatsEventBusTest {
 
   @Test
   void publishIsAckedPersistedAndDedupedByEventId() throws Exception {
-    assumeTrue(server != null, "nats-server not available");
+    assumeTrue(available, "nats-server not available");
     try (NatsEventBus bus = bus(url);
         Connection c = Nats.connect(url)) {
       bus.publish("pay.events.transfer.completed", "evt-1", "{\"event_id\":\"evt-1\"}");
@@ -125,7 +140,7 @@ class NatsEventBusTest {
 
   @Test
   void secondInstanceReusesExistingStream() throws Exception {
-    assumeTrue(server != null, "nats-server not available");
+    assumeTrue(available, "nats-server not available");
     try (NatsEventBus bus = bus(url)) {
       bus.publish("pay.events.redpacket.finished", "evt-r1", "{}");
       // 流已存在时(另一个实例创建)新实例直接复用

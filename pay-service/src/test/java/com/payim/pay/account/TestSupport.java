@@ -23,6 +23,33 @@ public final class TestSupport {
     return USER_SEQ.incrementAndGet();
   }
 
+  /** 绕过 PostgreSQL 触发器直接改库(篡改数据以验证对账能发现)。H2 没有这些触发器,直接执行。 触发器本身就是防线:不关掉的话篡改会被数据库拒绝。 */
+  public static void tamper(JdbcTemplate jdbc, String sql, Object... args) {
+    boolean pg = isPostgres(jdbc);
+    String[] tables = {"journal", "journal_entry", "red_packet"};
+    if (pg) {
+      for (String t : tables) {
+        jdbc.execute("ALTER TABLE " + t + " DISABLE TRIGGER USER");
+      }
+    }
+    try {
+      jdbc.update(sql, args);
+    } finally {
+      if (pg) {
+        for (String t : tables) {
+          jdbc.execute("ALTER TABLE " + t + " ENABLE TRIGGER USER");
+        }
+      }
+    }
+  }
+
+  public static boolean isPostgres(JdbcTemplate jdbc) {
+    return Boolean.TRUE.equals(
+        jdbc.execute(
+            (java.sql.Connection c) ->
+                c.getMetaData().getDatabaseProductName().toLowerCase().contains("postgres")));
+  }
+
   /** 全部任务同时起跑,返回各自结果(异常以 Throwable 形式返回)。 */
   public static List<Object> runConcurrently(int n, Callable<?> task) throws Exception {
     ExecutorService pool = Executors.newFixedThreadPool(n);

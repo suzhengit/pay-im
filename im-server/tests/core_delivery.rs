@@ -1,4 +1,7 @@
-//! core 消息投递集成测试(内存存储 + 记录型 Dispatcher)。
+//! core 消息投递集成测试(记录型 Dispatcher)。默认用内存存储;设置 `IM_TEST_PG_URL` 后同一批用例改跑真实 Postgres 实现
+//! (每个用例一个独立数据库,见 `tests/common`)。
+
+mod common;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,11 +22,14 @@ struct Env {
     core: Arc<ImCore>,
     disp: Arc<RecordingPusher>,
     clock: Arc<ManualClock>,
-    store: Arc<MemoryStore>,
+    store: Arc<dyn MessageStore>,
 }
 
-fn env_with(cfg: CoreConfig) -> Env {
-    let store = Arc::new(MemoryStore::new());
+async fn env_with(cfg: CoreConfig) -> Env {
+    let store: Arc<dyn MessageStore> = match common::pg_store().await {
+        Some((pg, _)) => pg,
+        None => Arc::new(MemoryStore::new()),
+    };
     let disp = Arc::new(RecordingPusher::new());
     let clock = Arc::new(ManualClock::new(T0));
     let core = Arc::new(ImCore::new(store.clone(), disp.clone(), clock.clone(), cfg));
@@ -35,8 +41,8 @@ fn env_with(cfg: CoreConfig) -> Env {
     }
 }
 
-fn env() -> Env {
-    env_with(CoreConfig::default())
+async fn env() -> Env {
+    env_with(CoreConfig::default()).await
 }
 
 fn text(s: &str) -> Option<MsgContent> {
@@ -82,7 +88,7 @@ fn cursor(conv: &str, seq: u64) -> SyncReq {
 
 #[tokio::test]
 async fn single_chat_persists_pushes_and_syncs_multi_device() {
-    let e = env();
+    let e = env().await;
     let a1 = Session::new(1, "a-phone");
     let ack = e.core.send(&a1, single("c1", 2, "hi")).await;
     assert_eq!(ack.code, ErrorCode::Ok as i32);
@@ -125,7 +131,7 @@ async fn single_chat_persists_pushes_and_syncs_multi_device() {
 
 #[tokio::test]
 async fn duplicate_client_msg_id_returns_first_result_without_repush() {
-    let e = env();
+    let e = env().await;
     let a = Session::new(1, "d");
     let first = e.core.send(&a, single("same", 2, "once")).await;
     e.disp.take();
@@ -146,7 +152,7 @@ async fn duplicate_client_msg_id_returns_first_result_without_repush() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_sends_get_contiguous_unique_seq() {
-    let e = env();
+    let e = env().await;
     let mut handles = vec![];
     for t in 0..8u64 {
         let core = e.core.clone();
@@ -177,7 +183,7 @@ async fn concurrent_sends_get_contiguous_unique_seq() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_same_client_msg_id_inserts_once() {
-    let e = env();
+    let e = env().await;
     let mut hs = vec![];
     for _ in 0..16 {
         let core = e.core.clone();
@@ -204,7 +210,7 @@ async fn futures_join<T>(hs: Vec<tokio::task::JoinHandle<T>>) -> Vec<T> {
 
 #[tokio::test]
 async fn offline_user_syncs_incrementally_with_pagination() {
-    let e = env();
+    let e = env().await;
     e.disp.set_offline(2);
     let a = Session::new(1, "d");
     for i in 0..5 {
@@ -230,7 +236,7 @@ async fn offline_user_syncs_incrementally_with_pagination() {
 
 #[tokio::test]
 async fn empty_cursor_sync_returns_unread_convs_only() {
-    let e = env();
+    let e = env().await;
     e.core
         .send(&Session::new(1, "d"), single("a", 2, "from1"))
         .await;
@@ -271,7 +277,7 @@ async fn empty_cursor_sync_returns_unread_convs_only() {
 
 #[tokio::test]
 async fn group_fanout_membership_and_offline_members() {
-    let e = env();
+    let e = env().await;
     for u in [1, 2, 3] {
         e.store.add_group_member(9, u).await.unwrap();
     }
@@ -315,7 +321,8 @@ async fn big_group_degrades_to_seq_notify() {
     let e = env_with(CoreConfig {
         big_group_threshold: 3,
         ..Default::default()
-    });
+    })
+    .await;
     for u in 1..=5 {
         e.store.add_group_member(1, u).await.unwrap();
     }
@@ -348,7 +355,7 @@ async fn big_group_degrades_to_seq_notify() {
 
 #[tokio::test]
 async fn read_receipts_are_monotonic_clamped_and_pushed() {
-    let e = env();
+    let e = env().await;
     let a = Session::new(1, "a");
     for i in 0..3 {
         e.core.send(&a, single(&format!("c{i}"), 2, "m")).await;
@@ -413,7 +420,7 @@ async fn read_receipts_are_monotonic_clamped_and_pushed() {
 
 #[tokio::test]
 async fn group_read_is_not_broadcast() {
-    let e = env();
+    let e = env().await;
     for u in [1, 2, 3] {
         e.store.add_group_member(5, u).await.unwrap();
     }
@@ -439,7 +446,8 @@ async fn gap_reset_when_cursor_too_old_or_ahead() {
         retention_ms: 1000,
         default_sync_limit: 2,
         ..Default::default()
-    });
+    })
+    .await;
     let a = Session::new(1, "a");
     for i in 0..4 {
         e.core.send(&a, single(&format!("c{i}"), 2, "m")).await;
@@ -464,7 +472,7 @@ async fn gap_reset_when_cursor_too_old_or_ahead() {
 
 #[tokio::test]
 async fn validation_rejects_bad_requests() {
-    let e = env();
+    let e = env().await;
     let a = Session::new(1, "a");
     let code = |ack: im_server::proto::SendMsgAck| ack.code;
     let inv = ErrorCode::InvalidArgument as i32;
@@ -494,7 +502,7 @@ async fn validation_rejects_bad_requests() {
 
 #[tokio::test]
 async fn system_event_messages_are_idempotent() {
-    let e = env();
+    let e = env().await;
     let content = MsgContent {
         content: Some(Content::PayEvent(PayEventContent {
             biz_id: "rp1".into(),
@@ -530,7 +538,7 @@ async fn system_event_messages_are_idempotent() {
 
 #[tokio::test]
 async fn push_ack_and_connect_hints() {
-    let e = env();
+    let e = env().await;
     let a = Session::new(1, "a");
     for i in 0..3 {
         e.core.send(&a, single(&format!("c{i}"), 2, "m")).await;

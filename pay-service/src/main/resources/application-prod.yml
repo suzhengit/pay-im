@@ -6,6 +6,17 @@ spring:
   flyway:
     schemas: pay
     default-schema: pay
+  data:
+    redis:
+      # payim.redpacket.stock=redis 时由 Spring Boot 自动装配 Lettuce 的 StringRedisTemplate
+      host: ${PAY_REDIS_HOST:localhost}
+      port: ${PAY_REDIS_PORT:6379}
+      password: ${PAY_REDIS_PASSWORD:}
+      timeout: 2s
 payim:
   channel:
     simulated: false
+management:
+  health:
+    redis:
+      enabled: ${PAY_HEALTH_REDIS:true}

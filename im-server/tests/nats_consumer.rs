@@ -8,6 +8,10 @@
 //!   cargo test --test nats_consumer -- --ignored --test-threads=1
 //! ```
 //! 未设置 `NATS_SERVER_BIN` 时使用 PATH 中的 `nats-server`。
+//!
+//! 也可以对已经在跑的真实 NATS(如容器 `nats:2.10-alpine -js`)运行:设置 `NATS_TEST_URL=nats://127.0.0.1:14222`。
+//! 此时每个用例开始前会**删除该服务器上的全部 JetStream 流**(各用例的流主题互相重叠,必须独占),
+//! 所以只能指向专用的测试服务器。需要宕机重启服务端的两个用例在此模式下跳过。
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -85,6 +89,14 @@ struct Server {
     child: Option<Child>,
     port: u16,
     dir: PathBuf,
+    /// `NATS_TEST_URL` 指定的外部服务器;非 None 时不启动进程。
+    external: Option<String>,
+}
+
+fn external_url() -> Option<String> {
+    std::env::var("NATS_TEST_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
 }
 
 impl Server {
@@ -97,6 +109,24 @@ impl Server {
     }
 
     async fn start(port: u16, dir: PathBuf) -> Server {
+        if let Some(url) = external_url() {
+            let client = async_nats::connect(&url).await.expect("NATS_TEST_URL");
+            let js = async_nats::jetstream::new(client);
+            let mut names = js.stream_names();
+            let mut all = vec![];
+            while let Some(n) = futures_util::StreamExt::next(&mut names).await {
+                all.push(n.unwrap());
+            }
+            for n in all {
+                js.delete_stream(n).await.unwrap();
+            }
+            return Server {
+                child: None,
+                port,
+                dir,
+                external: Some(url),
+            };
+        }
         let bin = std::env::var("NATS_SERVER_BIN").unwrap_or_else(|_| "nats-server".into());
         let child = Command::new(bin)
             .args(["-js", "-a", "127.0.0.1", "-p", &port.to_string(), "-sd"])
@@ -117,10 +147,14 @@ impl Server {
             child: Some(child),
             port,
             dir,
+            external: None,
         }
     }
 
     fn url(&self) -> String {
+        if let Some(u) = &self.external {
+            return u.clone();
+        }
         format!("nats://127.0.0.1:{}", self.port)
     }
 
@@ -333,6 +367,10 @@ async fn poison_and_exhausted_events_go_to_dead_letter() {
 #[tokio::test]
 #[ignore = "needs a real nats-server, see file header"]
 async fn consumer_resumes_after_server_and_consumer_restart() {
+    if external_url().is_some() {
+        eprintln!("NATS_TEST_URL mode: cannot restart the server, skipping");
+        return;
+    }
     let mut srv = Server::start(Server::free_port(), tmpdir("restart")).await;
     let e = env(0);
     let h = start(fast_cfg(&srv.url(), "T_RESTART"), &e);
@@ -381,6 +419,10 @@ async fn consumer_resumes_after_server_and_consumer_restart() {
 #[tokio::test]
 #[ignore = "needs a real nats-server, see file header"]
 async fn starts_before_server_is_up_and_connects_with_backoff() {
+    if external_url().is_some() {
+        eprintln!("NATS_TEST_URL mode: server is always up, skipping");
+        return;
+    }
     let port = Server::free_port();
     let e = env(0);
     let url = format!("nats://127.0.0.1:{port}");

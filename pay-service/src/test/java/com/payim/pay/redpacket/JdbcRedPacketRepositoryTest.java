@@ -155,9 +155,10 @@ class JdbcRedPacketRepositoryTest {
     assertThatThrownBy(
             () -> jdbc.update("UPDATE red_packet SET remaining_amount = 11 WHERE id = ?", p.id()))
         .isInstanceOf(DataIntegrityViolationException.class);
+    // H2 由 CHECK 拒绝(完整性异常);PostgreSQL 上状态机触发器先于 CHECK 触发(P0001),同样拒绝
     assertThatThrownBy(
             () -> jdbc.update("UPDATE red_packet SET status = 'BOGUS' WHERE id = ?", p.id()))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(org.springframework.dao.DataAccessException.class);
     assertThatThrownBy(
             () ->
                 jdbc.update(
