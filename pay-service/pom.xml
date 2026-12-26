@@ -10,7 +10,7 @@
   </parent>
   <groupId>com.payim</groupId>
   <artifactId>pay-service</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>1.0.0</version>
   <name>pay-service</name>
   <description>PayIM payment layer (modular monolith)</description>
   <licenses>

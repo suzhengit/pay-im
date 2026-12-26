@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 报告安全漏洞
+    url: https://github.com/suzhengit/pay-im/security/advisories/new
+    about: 安全问题请使用 GitHub Security Advisories 私下报告,不要公开提 Issue。详见 SECURITY.md。

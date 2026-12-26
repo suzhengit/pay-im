@@ -1,0 +1,64 @@
+name: Bug 报告
+description: 报告一个可复现的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        安全漏洞请不要在这里提交,见 [SECURITY.md](https://github.com/suzhengit/pay-im/blob/master/SECURITY.md)。
+        日志与截图中不要包含密钥、令牌或真实用户数据。
+  - type: dropdown
+    id: component
+    attributes:
+      label: 涉及组件
+      options:
+        - im-server(Rust 实时层)
+        - pay-service(Java 支付层)
+        - proto / 协议
+        - deploy / docker-compose
+        - web-demo
+        - e2e / 脚本
+        - 文档
+        - 不确定
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本或 commit
+      description: 例如 v1.0.0,或 `git rev-parse --short HEAD` 的输出
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 实际现象
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 尽量给出最小的命令或请求序列
+      placeholder: |
+        1. docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与输出
+      render: text
+  - type: textarea
+    id: env
+    attributes:
+      label: 运行环境
+      description: 操作系统、Docker 版本、Rust / JDK 版本等

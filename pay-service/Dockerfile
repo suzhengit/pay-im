@@ -5,7 +5,7 @@ COPY pay-service/pom.xml .
 RUN mvn -q -B dependency:go-offline
 COPY pay-service/src ./src
 RUN mvn -q -B package -DskipTests -Dspotless.check.skip=true \
-    && cp target/pay-service-*-SNAPSHOT.jar /app.jar
+    && cp target/pay-service-*[0-9].jar /app.jar
 
 FROM eclipse-temurin:21-jre
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
