@@ -180,17 +180,17 @@ npm start        # 同时启动 mock-server(:8787)与 Vite(:5173)
 
 ## 压测结果
 
-**压测任务 3.2 尚未进行。** 除下表第一行外,所有"实测"均为"待测"。"设计目标"列来自 [docs/architecture.md §9](docs/architecture.md) 的 NFR,是设计时设定的目标,不是测得的结果。
+以下"实测"来自 [docs/performance-report.md](docs/performance-report.md)(任务 3.2,2026-12-29)。**测试环境是笔记本上的 Colima 虚拟机(4 vCPU / 6 GB),压测客户端与全部服务共用这台虚拟机**,数字偏保守,不能直接与"设计目标"(参考硬件 8 vCPU / 16 GB)对比。"设计目标"列来自 [docs/architecture.md §9](docs/architecture.md) 的 NFR。
 
 | 指标 | 设计目标 | 实测 | 来源 |
 |---|---|---|---|
 | 单机连接烟测(10000 连接,2000/s 爬升,macOS,release 构建,单一源 IP) | | 全部鉴权成功,0 失败、0 掉线;握手+鉴权 p50 0.4 ms、p99 5.6 ms | [scripts/loadtest-conn/README.md](scripts/loadtest-conn/README.md)(2026-12-25) |
-| 单机长连接数 | ≥ 10 万 | 待测(10 万连接与进程 RSS 均未实测) | 同上 |
-| 单聊端到端延迟 | P50 < 30 ms,P99 < 150 ms | 待测 | 待任务 3.2 |
-| 消息持久化吞吐 | ≥ 2 万条/s | 待测 | 待任务 3.2 |
-| 转账 TPS(单机单 PG) | ≥ 1000 TPS | 待测 | 待任务 3.2 |
-| 转账接口延迟 | P50 < 30 ms,P99 < 200 ms | 待测 | 待任务 3.2 |
-| 单红包抢占请求量 | ≥ 5000 次/s | 待测 | 待任务 3.2 |
+| 单机长连接数 | ≥ 10 万 | 10 万空闲连接 100% 鉴权成功、保持 30 s 0 掉线,进程 RSS 1.63 GiB(约 17 KB/连接);15 万时虚拟机内存不足,im-server 被 OOM 杀掉 | [performance-report §2](docs/performance-report.md) |
+| 单聊端到端延迟 | P50 < 30 ms,P99 < 150 ms | PG 存储、5000 对用户:4000 msg/s 时 P50 0.76 ms、P99 11.17 ms;8000 msg/s 时 P50 5.59 ms、P99 241 ms | [performance-report §3.2](docs/performance-report.md) |
+| 消息持久化吞吐 | ≥ 2 万条/s | 可持续约 8000 条/s(PG 存储,每条一个事务);12000 条/s 时饱和。未达目标 | [performance-report §3.2](docs/performance-report.md) |
+| 转账 TPS(单机单 PG) | ≥ 1000 TPS | 分散账户约 2350~2780 TPS(并发 8~128);同一转出账户(热点)约 890~980 TPS(并发 128 第 1 次只有 556 TPS 且有 4 个 HTTP 500,重跑 955 TPS、0 错误) | [performance-report §4.1](docs/performance-report.md) |
+| 转账接口延迟 | P50 < 30 ms,P99 < 200 ms | 分散账户并发 32:P50 9.72 ms、P99 44.94 ms;并发 128:P50 49.95 ms、P99 172.86 ms | [performance-report §4.1](docs/performance-report.md) |
+| 单红包抢占请求量 | ≥ 5000 次/s | 约 1490 次/s(含成功领取的突发,0 超发);已抢空后的拒绝路径约 3000 次/s。未达目标 | [performance-report §4.3](docs/performance-report.md) |
 | 资金事件到聊天卡片延迟 | P99 < 1 s | 待测(e2e 单次观测约 290 ms,不构成分位数) | [docs/e2e-report.md §3](docs/e2e-report.md) |
 
 补充说明:[docs/real-env-verification.md](docs/real-env-verification.md) 记录 1000 线程抢红包的测试耗时约 14 秒(含建数据,PG 连接池为默认 10),该测试验证的是正确性,不是吞吐。
@@ -234,7 +234,7 @@ npm start        # 同时启动 mock-server(:8787)与 Vite(:5173)
 - 通道对账与悬挂单检查未实现;余额核对是全表聚合,规模增长后需改增量([docs/reconciliation.md §5](docs/reconciliation.md))。
 - 单机、单实例形态;多实例、分库分表、PG 高可用未验证。
 - Web 演示客户端不接真实 im-server 与红包接口(见上文 mock 列表)。
-- 压测未做,所有性能数字待测。
+- 压测只在笔记本虚拟机上做过(客户端与服务共用 4 vCPU / 6 GB),资金事件到聊天卡片的延迟未压测,见 [docs/performance-report.md §7](docs/performance-report.md)。
 
 ## 路线图
 

@@ -21,9 +21,13 @@ cargo run --release -- --url ws://127.0.0.1:18080/ws --connections 10000 \
   (Linux 整个 127/8 可用;macOS 先 `sudo ifconfig lo0 alias 127.0.0.N`)或多台压测机。
 - 两端 `ulimit -n` ≥ 20 万;Linux 调 `net.core.somaxconn`、`net.ipv4.ip_local_port_range`、`fs.file-max`。
 - 观察:`curl :18080/metrics | grep im_online_connections`,并用 `ps`/`top` 看服务端 RSS,
-  对照 `im-server/src/gateway/registry.rs` 头部的容量估算(≈ 6~8 KiB/连接)。
+  对照 `im-server/src/gateway/registry.rs` 头部的容量估算(≈ 6~8 KiB/连接;实测约 17 KB/连接,见下)。
 
 ## 已验证
 
 2026-12-25 在开发机(macOS,release 构建,单一源 IP)10000 连接、2000/s 爬升:全部鉴权成功,
 0 失败/0 掉线,握手+鉴权 p50 0.4ms / p99 5.6ms,约 4.2 万次 Pong。10 万连接与 RSS 未实测。
+
+2026-12-29 在 Colima 虚拟机(4 vCPU / 6 GB)里用 2 个客户端容器实测 10 万连接:100% 鉴权成功、保持 30 s 0 掉线,
+im-server RSS 1.63 GiB(约 17 KB/连接);15 万连接时虚拟机内存不足,im-server 被 OOM 杀掉。
+逐级数据与方法见 [docs/performance-report.md §2](../../docs/performance-report.md),一键脚本 `bench/scripts/conn-ramp.sh`。

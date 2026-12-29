@@ -1,0 +1,20 @@
+# 压测用覆盖文件:只调资源上限与可配置项,默认值与 deploy/docker-compose.yml 一致(未设环境变量时行为不变)。
+#   docker-compose -f ../deploy/docker-compose.yml -f docker-compose.perf.yml --env-file ../deploy/.env.example -p payim-perf up -d
+services:
+  im-server:
+    ulimits:
+      nofile: { soft: 1048576, hard: 1048576 }
+    sysctls:
+      net.core.somaxconn: 65535
+    environment:
+      IM_STORE: ${BENCH_IM_STORE:-postgres}
+      IM_MAX_CONNECTIONS: ${BENCH_IM_MAX_CONNECTIONS:-200000}
+      IM_DB_MAX_CONNECTIONS: ${BENCH_IM_DB_POOL:-20}
+      IM_LISTEN_BACKLOG: ${BENCH_IM_BACKLOG:-4096}
+      RUST_LOG: ${BENCH_IM_RUST_LOG:-warn}
+  pay-service:
+    environment:
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: ${BENCH_PAY_POOL:-10}
+    # 使用 build-images.sh 构建的本地镜像(见该脚本说明)
+    image: ${BENCH_PAY_IMAGE:-payim-perf-pay-service:local}
+    build: !reset null

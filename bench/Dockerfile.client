@@ -1,0 +1,18 @@
+# 压测客户端镜像:payim-bench(消息/转账/红包)+ loadtest-conn(连接数)。构建上下文必须是仓库根目录:
+#   docker build -f bench/Dockerfile.client -t payim-bench-client .
+FROM rust:1-bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY proto ./proto
+COPY im-server ./im-server
+COPY bench/payim-bench ./bench/payim-bench
+COPY scripts/loadtest-conn ./scripts/loadtest-conn
+RUN cd bench/payim-bench && cargo build --release --locked \
+    && cd ../../scripts/loadtest-conn && cargo build --release --locked
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/bench/payim-bench/target/release/payim-bench /usr/local/bin/
+COPY --from=build /src/scripts/loadtest-conn/target/release/loadtest-conn /usr/local/bin/

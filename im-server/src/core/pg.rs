@@ -84,77 +84,68 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
 }
 
 impl PgStore {
+    /// 单条消息落库,事务内只有 2 条语句(原先 8~9 条,见 docs/performance-report.md §优化 2):
+    ///
+    /// 1. 一条 CTE:会话行 upsert 并 `max_seq + 1`(行锁串行化同会话写入,seq 无空洞),
+    ///    用返回的 seq 直接 INSERT 消息。回滚则 seq 一并回滚。
+    ///    重发去重靠 `(sender_uid, client_msg_id)` 唯一约束:违反时整个事务回滚,
+    ///    由 [`MessageStore::append`] 回查首次结果(与跨会话重复同一条路径)。
+    /// 2. 一条 `user_conv` upsert:单聊双方建立会话索引,发送者推进已读游标;
+    ///    `WHERE` 条件跳过无变化的行,避免对端行每条消息都产生新元组。
     async fn try_append(&self, msg: &Message) -> Result<AppendOutcome, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query(
-            "INSERT INTO im.conversation (conv_id, chat_type) VALUES ($1, $2) \
-             ON CONFLICT (conv_id) DO NOTHING",
-        )
-        .bind(&msg.conv_id)
-        .bind(msg.chat_type as i16)
-        .execute(&mut *tx)
-        .await?;
-        // 行锁:同会话 append 串行。
-        let max_seq: i64 =
-            sqlx::query_scalar("SELECT max_seq FROM im.conversation WHERE conv_id = $1 FOR UPDATE")
-                .bind(&msg.conv_id)
-                .fetch_one(&mut *tx)
-                .await?;
-
-        if let Some(first) = find_dup_raw(&mut tx, msg.sender_uid, &msg.client_msg_id).await? {
-            return Ok(AppendOutcome::Duplicate(first));
-        }
-
-        let seq = max_seq + 1;
         let content = msg.content.clone().unwrap_or_default().encode_to_vec();
-        sqlx::query(
-            "INSERT INTO im.message (conv_id, seq, msg_id, client_msg_id, sender_uid, chat_type, \
-             to_uid, group_id, msg_type, content, server_time_ms, recalled, reply_to_msg_id) \
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+        let seq: i64 = sqlx::query_scalar(
+            "WITH c AS ( \
+               INSERT INTO im.conversation (conv_id, chat_type, max_seq, last_msg_time_ms) \
+               VALUES ($1, $2, 1, $11) \
+               ON CONFLICT (conv_id) DO UPDATE \
+                 SET max_seq = im.conversation.max_seq + 1, last_msg_time_ms = EXCLUDED.last_msg_time_ms \
+               RETURNING max_seq) \
+             INSERT INTO im.message (conv_id, seq, msg_id, client_msg_id, sender_uid, chat_type, \
+               to_uid, group_id, msg_type, content, server_time_ms, recalled, reply_to_msg_id) \
+             SELECT $1, c.max_seq, $3, $4, $5, $2, $6, $7, $8, $9, $11, $10, $12 FROM c \
+             RETURNING seq",
         )
-        .bind(&msg.conv_id)
-        .bind(seq)
-        .bind(msg.msg_id as i64)
-        .bind(&msg.client_msg_id)
-        .bind(msg.sender_uid as i64)
-        .bind(msg.chat_type as i16)
-        .bind(msg.to_uid as i64)
-        .bind(msg.group_id as i64)
-        .bind(msg.msg_type)
-        .bind(content)
-        .bind(msg.server_time_ms)
-        .bind(msg.recalled)
-        .bind(msg.reply_to_msg_id as i64)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE im.conversation SET max_seq = $2, last_msg_time_ms = $3 WHERE conv_id = $1",
-        )
-        .bind(&msg.conv_id)
-        .bind(seq)
-        .bind(msg.server_time_ms)
-        .execute(&mut *tx)
+        .bind(&msg.conv_id) // $1
+        .bind(msg.chat_type as i16) // $2
+        .bind(msg.msg_id as i64) // $3
+        .bind(&msg.client_msg_id) // $4
+        .bind(msg.sender_uid as i64) // $5
+        .bind(msg.to_uid as i64) // $6
+        .bind(msg.group_id as i64) // $7
+        .bind(msg.msg_type) // $8
+        .bind(content) // $9
+        .bind(msg.recalled) // $10
+        .bind(msg.server_time_ms) // $11
+        .bind(msg.reply_to_msg_id as i64) // $12
+        .fetch_one(&mut *tx)
         .await?;
 
+        // 单聊:双方都要有会话索引;群聊:成员行在入群时已建,这里只推进发送者游标。
+        let mut uids: Vec<i64> = Vec::with_capacity(2);
         if let Some(ConvKind::Single(a, b)) = parse_conv_id(&msg.conv_id) {
-            for uid in [a, b] {
-                sqlx::query(
-                    "INSERT INTO im.user_conv (uid, conv_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-                )
-                .bind(uid as i64)
-                .bind(&msg.conv_id)
-                .execute(&mut *tx)
-                .await?;
-            }
+            uids.push(a as i64);
+            uids.push(b as i64);
+        } else if msg.sender_uid != 0 {
+            uids.push(msg.sender_uid as i64);
         }
-        if msg.sender_uid != 0 {
+        if !uids.is_empty() {
+            let sender = if msg.sender_uid != 0 {
+                msg.sender_uid as i64
+            } else {
+                -1
+            };
             sqlx::query(
-                "INSERT INTO im.user_conv (uid, conv_id, read_seq) VALUES ($1, $2, $3) \
+                "INSERT INTO im.user_conv (uid, conv_id, read_seq) \
+                 SELECT u, $2, CASE WHEN u = $3 THEN $4 ELSE 0 END FROM unnest($1::bigint[]) AS u \
                  ON CONFLICT (uid, conv_id) DO UPDATE \
-                 SET read_seq = GREATEST(im.user_conv.read_seq, EXCLUDED.read_seq)",
+                   SET read_seq = GREATEST(im.user_conv.read_seq, EXCLUDED.read_seq) \
+                   WHERE im.user_conv.read_seq < EXCLUDED.read_seq",
             )
-            .bind(msg.sender_uid as i64)
+            .bind(&uids)
             .bind(&msg.conv_id)
+            .bind(sender)
             .bind(seq)
             .execute(&mut *tx)
             .await?;
@@ -164,23 +155,6 @@ impl PgStore {
         stored.seq = seq as u64;
         Ok(AppendOutcome::Inserted(stored))
     }
-}
-
-async fn find_dup_raw(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    sender: Uid,
-    client_msg_id: &str,
-) -> Result<Option<Message>, sqlx::Error> {
-    let sql =
-        format!("SELECT {MSG_COLS} FROM im.message WHERE sender_uid = $1 AND client_msg_id = $2");
-    let row = sqlx::query(&sql)
-        .bind(sender as i64)
-        .bind(client_msg_id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    row.as_ref()
-        .map(|r| row_to_message(r).map_err(|e| sqlx::Error::Decode(Box::new(e))))
-        .transpose()
 }
 
 #[async_trait]

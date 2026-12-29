@@ -25,3 +25,4 @@ build/
 !.env.example
 *.pem
 *.key
+bench/.build-ctx/

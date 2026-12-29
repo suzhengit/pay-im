@@ -1,0 +1,5 @@
+# 实验:限制 glibc malloc arena 数,观察 RSS/连接是否下降(碎片假设)
+services:
+  im-server:
+    environment:
+      MALLOC_ARENA_MAX: "2"

@@ -1,6 +1,7 @@
 //! 连接注册表:`uid -> 各平台连接`,分片锁,支持多端。
 //!
-//! ## 单机 10 万长连接的容量估算(估算值,实测见 scripts/loadtest-conn/README.md)
+//! ## 单机 10 万长连接的容量估算(下面是设计时的估算;实测见 docs/performance-report.md:
+//! 10 万空闲连接进程 RSS 约 1.63 GiB,约 17 KB/连接,高于这里的估算)
 //!
 //! 每条连接的用户态内存(稳态):
 //! - 连接 task(单 task 同时处理读/写/定时器,不拆 reader/writer 两个 task):

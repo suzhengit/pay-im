@@ -3,7 +3,8 @@
 **/node_modules/
 web-demo/
 e2e/
-scripts/
+scripts/*
+!scripts/loadtest-conn
 docs/
 *.md
 **/*.log

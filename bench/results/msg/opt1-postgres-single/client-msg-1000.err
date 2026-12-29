@@ -1,0 +1,7 @@
+好友关系建立 5000 对,耗时 0.4s
+已连接 10000/10000 个连接,耗时 6.7s
+[  5s] sent=5022 (+5022) recv=5022 (+5022) acked=5022 err=0 dropped=0
+[ 10s] sent=10027 (+5005) recv=10026 (+5004) acked=10026 err=0 dropped=0
+[ 15s] sent=15032 (+5005) recv=15031 (+5005) acked=15031 err=0 dropped=0
+[ 20s] sent=20039 (+5007) recv=20039 (+5008) acked=20039 err=0 dropped=0
+[ 25s] sent=25046 (+5007) recv=25044 (+5005) acked=25044 err=0 dropped=0

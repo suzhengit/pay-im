@@ -85,7 +85,7 @@ impl Pusher for SinkPusher {
 
 pub struct CoreDispatcher {
     core: Arc<ImCore>,
-    workers: Mutex<HashMap<u64, mpsc::Sender<Frame>>>,
+    workers: Mutex<HashMap<u64, mpsc::Sender<Box<Frame>>>>,
 }
 
 impl CoreDispatcher {
@@ -157,7 +157,10 @@ async fn handle(core: &ImCore, who: &Session, sender: &ConnSender, frame: Frame)
 impl Dispatcher for CoreDispatcher {
     async fn on_connect(&self, conn: &ConnInfo, auth: &AuthReq) {
         let who = Self::session(conn);
-        let (tx, mut rx) = mpsc::channel::<Frame>(CONN_QUEUE);
+        // 队列元素装箱:tokio mpsc 的槽按块分配,元素是 Frame 本体时每块要占 32 × size_of::<Frame>(),
+        // 装箱后每槽只是一个指针。与下面两处 Box::pin 合计,空闲连接的进程 RSS 实测由约 24.7 KB
+        // 降到约 17.5 KB(docs/performance-report.md「优化 1」)。
+        let (tx, mut rx) = mpsc::channel::<Box<Frame>>(CONN_QUEUE);
         self.workers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -167,7 +170,8 @@ impl Dispatcher for CoreDispatcher {
         let last_seq = auth.last_seq.clone();
         tokio::spawn(async move {
             // 重连提示:有新 seq 的会话,客户端据此发 SyncReq。
-            match core.connect_hints(&who, &last_seq).await {
+            // 子 future 装箱:否则 worker task 的体积 = 最大子 future 的状态机,每个空闲连接都要为它付内存。
+            match Box::pin(core.connect_hints(&who, &last_seq)).await {
                 Ok(hints) => {
                     for n in hints {
                         reply(&sender, 0, Body::SeqNotify(n));
@@ -177,7 +181,7 @@ impl Dispatcher for CoreDispatcher {
             }
             // 通道关闭(on_disconnect 移除发送端)后 worker 自然退出。
             while let Some(frame) = rx.recv().await {
-                handle(&core, &who, &sender, frame).await;
+                Box::pin(handle(&core, &who, &sender, *frame)).await;
             }
         });
     }
@@ -190,7 +194,7 @@ impl Dispatcher for CoreDispatcher {
             .get(&conn.conn_id)
             .cloned();
         let Some(tx) = tx else { return };
-        if let Err(mpsc::error::TrySendError::Full(f)) = tx.try_send(frame) {
+        if let Err(mpsc::error::TrySendError::Full(f)) = tx.try_send(Box::new(frame)) {
             reply(
                 &conn.sender,
                 f.req_id,

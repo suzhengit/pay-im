@@ -1,0 +1,6 @@
+
+thread 'main' (1) panicked at src/main.rs:636:5:
+assertion `left == right` failed: create group: {"code":"INVALID_ARGUMENT","message":"too many uids"}
+  left: 400
+ right: 200
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

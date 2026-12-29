@@ -1,0 +1,11 @@
+bench-conn-base-50000-0 483.1MiB / 5.773GiB 266.01%
+bench-conn-base-50000-0 509.5MiB / 5.773GiB 370.38%
+bench-conn-base-50000-0 604.9MiB / 5.773GiB 375.54%
+bench-conn-base-50000-0 703.7MiB / 5.773GiB 384.19%
+bench-conn-base-50000-0 724.2MiB / 5.773GiB 382.57%
+bench-conn-base-50000-0 733MiB / 5.773GiB 23.22%
+bench-conn-base-50000-0 733MiB / 5.773GiB 23.20%
+bench-conn-base-50000-0 733MiB / 5.773GiB 24.90%
+bench-conn-base-50000-0 733MiB / 5.773GiB 20.46%
+bench-conn-base-50000-0 733MiB / 5.773GiB 22.48%
+bench-conn-base-50000-0 733MiB / 5.773GiB 17.71%

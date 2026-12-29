@@ -1,0 +1,6 @@
+已连接 2000/2000 个连接,耗时 1.3s
+[  5s] sent=501 (+501) recv=99699 (+99699) acked=501 err=0 dropped=0
+[ 10s] sent=1001 (+500) recv=199199 (+99500) acked=1001 err=0 dropped=0
+[ 15s] sent=1501 (+500) recv=298699 (+99500) acked=1501 err=0 dropped=0
+[ 20s] sent=2002 (+501) recv=398398 (+99699) acked=2002 err=0 dropped=0
+[ 25s] sent=2502 (+500) recv=497898 (+99500) acked=2502 err=0 dropped=0

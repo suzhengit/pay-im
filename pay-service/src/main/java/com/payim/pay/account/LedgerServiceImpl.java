@@ -8,9 +8,6 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.locks.LockSupport;
-import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,17 +15,14 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 复式账本实现。
  *
- * <p>并发控制:每次改余额读出 (balance, version),在应用层校验后用 {@code UPDATE ... WHERE id=? AND version=?} 乐观更新,
- * 失败则重读重试; 数据库 CHECK(balance >= 0) 与 journal.idem_key 唯一约束兜底。多账户按 id 升序更新以避免死锁。
- *
- * <p>要求事务隔离级别为 READ COMMITTED(PostgreSQL/H2 默认),重试才能读到别人已提交的新版本。
+ * <p>并发控制:每次改余额先 {@code SELECT ... FOR UPDATE} 锁住账户行,在应用层校验后更新(悲观行锁,无重试); 数据库 CHECK(balance >= 0) 与
+ * journal.idem_key 唯一约束兜底。多账户按 id 升序加锁以避免死锁。
  */
 @Service
 public class LedgerServiceImpl implements LedgerService {
 
   static final long FEE_ACCOUNT_ID = 2L;
   static final long CLEARING_ACCOUNT_ID = 1L;
-  private static final int MAX_RETRIES = 200;
 
   private final JdbcTemplate jdbc;
   private final InsertIgnore insertIgnore;
@@ -214,60 +208,55 @@ public class LedgerServiceImpl implements LedgerService {
     return ((Number) row.get("id")).longValue();
   }
 
+  /**
+   * 改一个账户余额:{@code SELECT ... FOR UPDATE} 锁行 -> 应用层校验(状态、溢出、不得为负)-> UPDATE,一次完成,不重试。
+   *
+   * <p>原先用乐观锁(读 version -> {@code UPDATE ... WHERE version=?} -> 失败退避 0.05~2ms 后重读,最多 200 次)。 热点账户上
+   * 并发事务在 UPDATE 的行锁上排队,拿到锁时版本已变,0 行更新后睡眠重来,大量时间耗在退避与重复往返上(实测见 docs/performance-report.md「优化
+   * 3」)。改为悲观行锁后,同一账户的事务按到达顺序排队,每笔只走一次。 多账户按 id 升序加锁(见 {@link #doPost}),不会死锁;{@code version}
+   * 仍自增,与旧语义一致。
+   */
   private void applyEntry(long journalId, LedgerEntry e) {
-    for (int attempt = 0; attempt < MAX_RETRIES; attempt++) {
-      Acc a;
-      try {
-        a =
-            jdbc.queryForObject(
-                "SELECT balance, version, normal_side, allow_negative, status "
-                    + "FROM account WHERE id = ?",
-                (rs, i) ->
-                    new Acc(
-                        rs.getLong("balance"),
-                        rs.getLong("version"),
-                        rs.getString("normal_side").charAt(0),
-                        rs.getBoolean("allow_negative"),
-                        rs.getString("status")),
-                e.accountId());
-      } catch (EmptyResultDataAccessException ex) {
-        throw new AccountNotFoundException("account not found: " + e.accountId());
-      }
-      if (!"ACTIVE".equals(a.status())) {
-        throw new AccountNotActiveException("account not active: " + e.accountId());
-      }
-      long delta = a.normalSide() == e.direction().code() ? e.amount() : -e.amount();
-      long newBalance;
-      try {
-        newBalance = Math.addExact(a.balance(), delta);
-      } catch (ArithmeticException ex) {
-        throw new InvalidAmountException("balance overflow on account " + e.accountId());
-      }
-      if (newBalance < 0 && !a.allowNegative()) {
-        throw new InsufficientBalanceException("insufficient balance on account " + e.accountId());
-      }
-      int rows =
-          jdbc.update(
-              "UPDATE account SET balance = ?, version = version + 1, "
-                  + "updated_at = CURRENT_TIMESTAMP WHERE id = ? AND version = ?",
-              newBalance,
-              e.accountId(),
-              a.version());
-      if (rows == 1) {
-        jdbc.update(
-            "INSERT INTO journal_entry (journal_id, account_id, direction, amount, balance_after) "
-                + "VALUES (?, ?, ?, ?, ?)",
-            journalId,
-            e.accountId(),
-            String.valueOf(e.direction().code()),
-            e.amount(),
-            newBalance);
-        return;
-      }
-      // 版本冲突: 别的事务先提交了, 退避后重读
-      LockSupport.parkNanos(ThreadLocalRandom.current().nextLong(50_000L, 2_000_000L));
+    List<Acc> found =
+        jdbc.query(
+            "SELECT balance, normal_side, allow_negative, status FROM account WHERE id = ? FOR UPDATE",
+            (rs, i) ->
+                new Acc(
+                    rs.getLong("balance"),
+                    rs.getString("normal_side").charAt(0),
+                    rs.getBoolean("allow_negative"),
+                    rs.getString("status")),
+            e.accountId());
+    if (found.isEmpty()) {
+      throw new AccountNotFoundException("account not found: " + e.accountId());
     }
-    throw new ConcurrentUpdateException("too many concurrent updates on account " + e.accountId());
+    Acc a = found.get(0);
+    if (!"ACTIVE".equals(a.status())) {
+      throw new AccountNotActiveException("account not active: " + e.accountId());
+    }
+    long delta = a.normalSide() == e.direction().code() ? e.amount() : -e.amount();
+    long newBalance;
+    try {
+      newBalance = Math.addExact(a.balance(), delta);
+    } catch (ArithmeticException ex) {
+      throw new InvalidAmountException("balance overflow on account " + e.accountId());
+    }
+    if (newBalance < 0 && !a.allowNegative()) {
+      throw new InsufficientBalanceException("insufficient balance on account " + e.accountId());
+    }
+    jdbc.update(
+        "UPDATE account SET balance = ?, version = version + 1, "
+            + "updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        newBalance,
+        e.accountId());
+    jdbc.update(
+        "INSERT INTO journal_entry (journal_id, account_id, direction, amount, balance_after) "
+            + "VALUES (?, ?, ?, ?, ?)",
+        journalId,
+        e.accountId(),
+        String.valueOf(e.direction().code()),
+        e.amount(),
+        newBalance);
   }
 
   private static void validate(PostingRequest req) {
@@ -333,6 +322,5 @@ public class LedgerServiceImpl implements LedgerService {
     }
   }
 
-  private record Acc(
-      long balance, long version, char normalSide, boolean allowNegative, String status) {}
+  private record Acc(long balance, char normalSide, boolean allowNegative, String status) {}
 }
