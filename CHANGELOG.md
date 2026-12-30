@@ -5,16 +5,13 @@
 
 ## [Unreleased]
 
-### Added
+## [1.0.0] - 2026-12-30
+
+### Performance
 
 - 压测脚本与报告:`bench/`(连接、单聊/群聊、转账、红包)与 [docs/performance-report.md](docs/performance-report.md)。
-
-### Changed
-
 - im-server:PG 存储每条消息的落库事务由 8~9 次往返合并为 3 次,本机实测可持续单聊吞吐约 2000 → 约 8000 msg/s;每连接内存约 24.7 KB → 约 17.4 KB。
 - pay-service:账户余额更新由乐观锁重试改为行锁,热点账户转出本机实测约 450 → 约 950 TPS。
-
-## [1.0.0] - 2026-12-26
 
 首个正式版本。IM 实时层(Rust)与支付层(Java)可以通过 `docker compose` 在单机上整体运行,并在真实 PostgreSQL、Redis、NATS JetStream 上跑通端到端联调与故障注入验证。
 
